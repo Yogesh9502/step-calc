@@ -211,9 +211,14 @@ export function latexToAscii(raw) {
   if (!s) return '';
 
   // Remove \text{...} wrappers keeping content
-  s = replaceCommandWithArgs(s, 'text', 1, (a) => a.trim());
-  s = replaceCommandWithArgs(s, 'mathrm', 1, (a) => a.trim());
-  s = replaceCommandWithArgs(s, 'operatorname', 1, (a) => a.trim());
+  s = replaceCommandWithArgs(s, 'text', 1, (a) => ` ${a.trim()} `);
+  s = replaceCommandWithArgs(s, 'mathrm', 1, (a) => ` ${a.trim()} `);
+  s = replaceCommandWithArgs(s, 'operatorname', 1, (a) => ` ${a.trim()} `);
+
+  // Natural-language "of" -> multiplication (handles MathLive "\frac{3}{4}of150" too)
+  s = s.replace(/\\?\b(of)\b/gi, ' * ');
+  s = s.replace(/(\}|\)|\d|%|\\?%)\s*o\s*\\?cdot?\s*f\s*(\d|\\frac|\(|\\sqrt)/gi, '$1 * $2');
+  s = s.replace(/(\}|\)|\d|%|\\?%)\s*of\s*(\d|\\frac|\(|\\sqrt)/gi, '$1 * $2');
 
   // Fractions: \frac{a}{b} -> ((a)/(b))
   s = replaceCommandWithArgs(s, 'frac', 2, (a, b) => `((${a})/(${b}))`);
@@ -261,6 +266,7 @@ export function latexToAscii(raw) {
     .replace(/\\gamma\b/g, 'gamma')
     .replace(/\\infty/g, 'Infinity')
     .replace(/\\%/g, '/100')
+    .replace(/%/g, '/100')
     .replace(/·/g, '*')
     .replace(/×/g, '*')
     .replace(/÷/g, '/')
@@ -290,9 +296,49 @@ export function latexToAscii(raw) {
     return full;
   });
 
-  // Clean accidental spaces around operators
+  // Clean accidental duplicate spaces or spaces around operators
   s = s.replace(/\s+/g, ' ').trim();
   return s;
+}
+
+/**
+ * Parse natural-language Quant "of" expressions such as:
+ *   "3/4 of 150", "\frac{3}{4} \text{ of } 150", "25% of 480", "20% of 50% of 400"
+ */
+export function extractOfExpression(raw) {
+  let s = cleanLatex(raw);
+  if (!s) return null;
+  s = replaceCommandWithArgs(s, 'text', 1, (a) => ` ${a.trim()} `);
+  s = replaceCommandWithArgs(s, 'mathrm', 1, (a) => ` ${a.trim()} `);
+  s = replaceCommandWithArgs(s, 'operatorname', 1, (a) => ` ${a.trim()} `);
+  // Handle MathLive splitting "of" into "o f" or "of" glued between fraction/percent and number
+  s = s.replace(/(\}|\)|\d|\\?%)\s*o\s*\\?cdot?\s*f\s*(\d|\\frac|\(|\\sqrt|-)/gi, '$1 of $2');
+  s = s.replace(/(\}|\)|\d|\\?%)\s*of\s*(\d|\\frac|\(|\\sqrt|-)/gi, '$1 of $2');
+  s = s.replace(/\s+/g, ' ').trim();
+
+  if (!/\bof\b/i.test(s)) return null;
+  const parts = s.split(/\s+of\s+/i).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  return parts;
+}
+
+/**
+ * Parse "200 increased by 15%" / "200 decreased by 15%"
+ */
+export function extractPercentChange(raw) {
+  let s = cleanLatex(raw);
+  if (!s) return null;
+  s = replaceCommandWithArgs(s, 'text', 1, (a) => ` ${a.trim()} `);
+  s = replaceCommandWithArgs(s, 'mathrm', 1, (a) => ` ${a.trim()} `);
+  s = s.replace(/\s+/g, ' ').trim();
+
+  const m = s.match(/^([\d.,]+)\s+(increased|decreased)\s+by\s+([\d.,]+)\s*\\?%$/i);
+  if (!m) return null;
+  return {
+    base: Number(m[1].replace(/,/g, '')),
+    direction: m[2].toLowerCase(),
+    pct: Number(m[3].replace(/,/g, '')),
+  };
 }
 
 export function safeNerdamerTeX(exprOrObj) {

@@ -16,6 +16,7 @@ import {
 } from './utils/auth.js';
 import { solveProblem } from './solver/stepEngine.js';
 import { renderCoordinateGraph } from './components/graph.js';
+import { renderQuantHintsView, computeLiveConversion } from './components/quantHintsView.js';
 
 /* ==========================================================================
    Theme Configuration (UI preference only — zero calculation data stored)
@@ -58,6 +59,8 @@ const state = {
   unlocked: false,
   themeId: applyTheme(loadSavedTheme()),
   themeMenuOpen: false,
+  viewMode: 'calc', // 'calc' | 'hints'
+  inputMode: 'math', // 'math' | 'text'
   activeTopicId: 'algebra',
   activeTabId: 'basic',
   fullPad: false,
@@ -73,11 +76,16 @@ const state = {
   activePhysicsId: 'kinematics',
   physicsValues: {},
 
-  // New solution display controls
+  // Solution display controls
   stepsVisible: true,
   oneStepMode: false,
   visibleStepCount: 1,
   openAccordions: new Set([0]),
+
+  // Quant Hints page state
+  hintSearch: '',
+  hintCategory: 'all',
+  converterVal: '0.75',
 };
 
 for (const pf of PHYSICS_FORMULAS) {
@@ -391,11 +399,19 @@ function renderApp() {
         <nav class="topic-list" aria-label="Math Topics">
           ${TOPICS.map(
             (t) => `
-            <button type="button" class="topic-btn ${t.id === state.activeTopicId ? 'is-active' : ''}" data-topic="${t.id}">
+            <button type="button" class="topic-btn ${state.viewMode === 'calc' && t.id === state.activeTopicId ? 'is-active' : ''}" data-topic="${t.id}">
               <span class="topic-icon">${t.icon}</span>
               <span>${escapeHtml(t.label)}</span>
             </button>`
           ).join('')}
+          <hr class="sidebar-divider" />
+          <button type="button" class="topic-btn ${state.viewMode === 'hints' ? 'is-active' : ''}" id="sidebar-hints-btn">
+            <span class="topic-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="9" y1="8" x2="16" y2="8"/><line x1="9" y1="12" x2="14" y2="12"/></svg>
+            </span>
+            <span>Quant Hints</span>
+            <span class="sidebar-nav-badge">Study</span>
+          </button>
         </nav>
         <div class="sidebar-footer">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
@@ -414,9 +430,13 @@ function renderApp() {
               <div class="brand-mark brand-mark--sm">Σ</div>
               <span class="brand-name">StepCalc</span>
             </div>
-            <span class="topic-pill">${escapeHtml(topic.label)}</span>
+            <span class="topic-pill">${state.viewMode === 'hints' ? 'Quant Hints' : escapeHtml(topic.label)}</span>
           </div>
           <div class="topbar-right">
+            <button type="button" class="btn-secondary ${state.viewMode === 'hints' ? 'is-selected' : ''}" id="topbar-hints-btn" title="Quant Hints & Cheat Sheet" style="height:34px;${state.viewMode === 'hints' ? 'background:var(--accent-soft);border-color:var(--accent);color:var(--accent);' : ''}">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.7.5 1 1.2 1 2h6c0-.8.3-1.5 1-2A7 7 0 0 0 12 2z"/></svg>
+              <span class="hide-xs">${state.viewMode === 'hints' ? 'Calculator' : 'Hints'}</span>
+            </button>
             ${renderThemePicker()}
             <button type="button" class="btn-ghost" id="settings-btn" title="Passcode & Preferences">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09c-.658.003-1.25.396-1.51 1z"/></svg>
@@ -430,6 +450,16 @@ function renderApp() {
         </header>
 
         <main class="workspace">
+          ${
+            state.viewMode === 'hints'
+              ? renderQuantHintsView({
+                  search: state.hintSearch,
+                  activeCategory: state.hintCategory,
+                  converterVal: state.converterVal,
+                  renderKatex,
+                  escapeHtml,
+                })
+              : `
           <div class="keypad-toolbar">
             <div class="toolbar-status">
               <span class="status-dot"></span>
@@ -533,13 +563,30 @@ function renderApp() {
                     </span>`
                   : ''
               }
-              <math-field
-                id="problem-field"
-                class="problem-field"
-                placeholder="Enter\\;a\\;problem"
-                smart-mode="false"
-                virtual-keyboard-mode="manual"
-              ></math-field>
+              ${
+                state.inputMode === 'text'
+                  ? `<input
+                      id="problem-text-field"
+                      class="plain-problem-input"
+                      type="text"
+                      value="${escapeHtml(state.currentLatex)}"
+                      placeholder="Try: 3/4 of 150, 25% of 480, 200 increased by 15%, 0.75"
+                      aria-label="Enter a math or Quant problem"
+                    />`
+                  : `<math-field
+                      id="problem-field"
+                      class="problem-field"
+                      placeholder="Enter\\;a\\;problem"
+                      smart-mode="false"
+                      virtual-keyboard-mode="manual"
+                    ></math-field>`
+              }
+              <button
+                type="button"
+                class="mode-toggle-btn ${state.inputMode === 'text' ? 'is-active' : ''}"
+                id="input-mode-btn"
+                title="${state.inputMode === 'text' ? 'Switch to Math Template Editor' : 'Switch to Plain Text (great for 3/4 of 150)'}"
+              >${state.inputMode === 'text' ? 'Σ Math' : 'abc'}</button>
               <button type="button" class="clear-input-btn" id="clear-input-btn" title="Clear input" aria-label="Clear input">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
               </button>
@@ -550,7 +597,7 @@ function renderApp() {
           </section>
 
           <div class="input-helper">
-            <span>Tip: Click a template and press <code>Tab</code> between boxes, or press <code>Enter</code> to solve.</span>
+            <span>Tip: Use <code>abc</code> mode to type <code>3/4 of 150</code> or <code>25% of 480</code> directly, or click any template above.</span>
             <span>Session-only • Nothing saved online</span>
           </div>
 
@@ -613,6 +660,8 @@ function renderApp() {
                   </div>
                 </section>`
               : ''
+          }
+          `
           }
         </main>
       </div>
@@ -926,6 +975,8 @@ function bindAppEvents() {
   bindThemePicker(() => renderApp());
 
   const mf = document.getElementById('problem-field');
+  const tf = document.getElementById('problem-text-field');
+
   if (mf) {
     mf.value = state.currentLatex;
     mf.addEventListener('input', () => {
@@ -939,6 +990,25 @@ function bindAppEvents() {
     });
   }
 
+  if (tf) {
+    tf.addEventListener('input', () => {
+      state.currentLatex = tf.value;
+    });
+    tf.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        runSolve();
+      }
+    });
+  }
+
+  document.getElementById('input-mode-btn')?.addEventListener('click', () => {
+    state.inputMode = state.inputMode === 'math' ? 'text' : 'math';
+    renderApp();
+    if (state.inputMode === 'text') document.getElementById('problem-text-field')?.focus();
+    else document.getElementById('problem-field')?.focus();
+  });
+
   // Mobile sidebar
   const closeSidebar = () => {
     state.sidebarOpen = false;
@@ -948,9 +1018,10 @@ function bindAppEvents() {
   document.getElementById('sidebar-backdrop')?.addEventListener('click', closeSidebar);
   document.getElementById('sidebar-close-btn')?.addEventListener('click', closeSidebar);
 
-  // Topics
+  // Topics -> always switch back to Calculator view
   document.querySelectorAll('[data-topic]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      state.viewMode = 'calc';
       state.activeTopicId = btn.dataset.topic;
       state.showAllExamples = false;
       state.sidebarOpen = false;
@@ -959,6 +1030,77 @@ function bindAppEvents() {
       else if (state.activeTopicId === 'trigonometry') state.activeTabId = 'trig';
       else state.activeTabId = 'basic';
       renderApp();
+    });
+  });
+
+  // Quant Hints view navigation
+  document.getElementById('sidebar-hints-btn')?.addEventListener('click', () => {
+    state.viewMode = 'hints';
+    state.sidebarOpen = false;
+    renderApp();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  document.getElementById('topbar-hints-btn')?.addEventListener('click', () => {
+    state.viewMode = state.viewMode === 'hints' ? 'calc' : 'hints';
+    state.sidebarOpen = false;
+    renderApp();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  document.getElementById('back-to-calc-btn')?.addEventListener('click', () => {
+    state.viewMode = 'calc';
+    renderApp();
+  });
+
+  // Quant Hints live converter (in-place DOM update so cursor never jumps)
+  document.getElementById('quant-conv-input')?.addEventListener('input', (e) => {
+    state.converterVal = e.target.value;
+    const conv = computeLiveConversion(state.converterVal);
+    const fEl = document.getElementById('conv-out-frac');
+    const dEl = document.getElementById('conv-out-dec');
+    const pEl = document.getElementById('conv-out-pct');
+    const tryBtn = document.getElementById('conv-try-btn');
+    if (fEl) fEl.textContent = conv ? conv.frac : '—';
+    if (dEl) dEl.textContent = conv ? conv.dec : '—';
+    if (pEl) pEl.textContent = conv ? conv.pct : '—';
+    if (tryBtn && conv && conv.tryExpr) {
+      tryBtn.dataset.tryExpr = conv.tryExpr;
+      tryBtn.textContent = `Try "${conv.tryExpr}" →`;
+    }
+  });
+
+  // Quant Hints search (preserves focus + cursor position)
+  document.getElementById('hints-search-input')?.addEventListener('input', (e) => {
+    const pos = e.target.selectionStart;
+    state.hintSearch = e.target.value;
+    renderApp();
+    const nextInp = document.getElementById('hints-search-input');
+    if (nextInp) {
+      nextInp.focus();
+      try { nextInp.setSelectionRange(pos, pos); } catch {}
+    }
+  });
+
+  // Quant Hints category pills
+  document.querySelectorAll('[data-hint-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.hintCategory = btn.dataset.hintCat;
+      renderApp();
+    });
+  });
+
+  // Quant Hints "Try ..." buttons jump straight into calculator & solve
+  document.querySelectorAll('[data-try-expr]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const expr = btn.dataset.tryExpr;
+      if (!expr) return;
+      state.viewMode = 'calc';
+      state.forcedOp = '';
+      state.inputMode = expr.includes('\\') ? 'math' : 'text';
+      state.currentLatex = expr;
+      runSolve(expr);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     });
   });
 
@@ -976,32 +1118,56 @@ function bindAppEvents() {
     });
   });
 
-  // Template keys
+  // Template keys (auto-switch to Math mode if clicked while in Plain Text mode)
+  const insertTemplate = (insertStr, op) => {
+    if (state.inputMode === 'text') {
+      state.inputMode = 'math';
+      if (op) state.forcedOp = op;
+      renderApp();
+      const nextMf = document.getElementById('problem-field');
+      if (nextMf) {
+        nextMf.executeCommand(['insert', insertStr, { selectionMode: 'placeholder' }]);
+        state.currentLatex = nextMf.value;
+        nextMf.focus();
+      }
+      return;
+    }
+    if (!mf) return;
+    if (op) state.forcedOp = op;
+    mf.executeCommand(['insert', insertStr, { selectionMode: 'placeholder' }]);
+    state.currentLatex = mf.value;
+    mf.focus();
+  };
+
   const tab = getActiveTab();
   document.querySelectorAll('[data-key-index]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const k = tab.keys[Number(btn.dataset.keyIndex)];
-      if (!mf || !k) return;
-      if (k.action === 'backspace') mf.executeCommand('deleteBackward');
-      else if (k.action === 'clear') { mf.value = ''; state.currentLatex = ''; }
-      else if (k.action === 'left') mf.executeCommand('moveToPreviousChar');
-      else if (k.action === 'right') mf.executeCommand('moveToNextChar');
-      else if (k.insert) {
-        if (k.op) state.forcedOp = k.op;
-        mf.executeCommand(['insert', k.insert, { selectionMode: 'placeholder' }]);
-        state.currentLatex = mf.value;
+      if (!k) return;
+      if (k.action === 'backspace') {
+        if (mf) { mf.executeCommand('deleteBackward'); state.currentLatex = mf.value; mf.focus(); }
+        else if (tf) { tf.value = tf.value.slice(0, -1); state.currentLatex = tf.value; tf.focus(); }
+      } else if (k.action === 'clear') {
+        state.currentLatex = '';
+        if (mf) { mf.value = ''; mf.focus(); }
+        if (tf) { tf.value = ''; tf.focus(); }
+      } else if (k.action === 'left' && mf) {
+        mf.executeCommand('moveToPreviousChar');
+        mf.focus();
+      } else if (k.action === 'right' && mf) {
+        mf.executeCommand('moveToNextChar');
+        mf.focus();
+      } else if (k.insert) {
+        insertTemplate(k.insert, k.op);
       }
-      mf.focus();
     });
   });
 
   document.querySelectorAll('[data-extra-index]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const k = tab.extra && tab.extra[Number(btn.dataset.extraIndex)];
-      if (!mf || !k) return;
-      mf.executeCommand(['insert', k.insert, { selectionMode: 'placeholder' }]);
-      state.currentLatex = mf.value;
-      mf.focus();
+      if (!k) return;
+      insertTemplate(k.insert, k.op);
     });
   });
 
@@ -1015,7 +1181,7 @@ function bindAppEvents() {
         runSolve(state.currentLatex);
       } else {
         renderApp();
-        document.getElementById('problem-field')?.focus();
+        (document.getElementById('problem-field') || document.getElementById('problem-text-field'))?.focus();
       }
     });
   });
@@ -1035,8 +1201,8 @@ function bindAppEvents() {
   document.getElementById('clear-input-btn')?.addEventListener('click', () => {
     state.currentLatex = '';
     state.error = '';
-    if (mf) mf.value = '';
-    mf?.focus();
+    if (mf) { mf.value = ''; mf.focus(); }
+    if (tf) { tf.value = ''; tf.focus(); }
   });
 
   document.getElementById('go-btn')?.addEventListener('click', () => runSolve());
@@ -1250,10 +1416,21 @@ function resetSolutionViewState(result) {
 
 function runSolve(explicitLatex = null) {
   const mf = document.getElementById('problem-field');
-  const raw = typeof explicitLatex === 'string' ? explicitLatex : mf ? mf.value : state.currentLatex;
+  const tf = document.getElementById('problem-text-field');
+  const raw =
+    typeof explicitLatex === 'string'
+      ? explicitLatex
+      : tf
+      ? tf.value
+      : mf
+      ? mf.value
+      : state.currentLatex;
   state.currentLatex = raw;
   if (mf && mf.value !== raw) {
     mf.value = raw;
+  }
+  if (tf && tf.value !== raw) {
+    tf.value = raw;
   }
   state.error = '';
 

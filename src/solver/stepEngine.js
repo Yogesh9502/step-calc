@@ -19,6 +19,8 @@ import {
   extractLinePoints,
   extractInequality,
   extractNumberList,
+  extractOfExpression,
+  extractPercentChange,
 } from '../utils/latexToExpr.js';
 
 function numFmt(n) {
@@ -120,6 +122,22 @@ export function solveProblem(rawLatex, forcedOp = '') {
   const input = cleanLatex(rawLatex);
   if (!input) {
     throw new Error('Please enter a math problem or choose an example below.');
+  }
+
+  // 0. Check Quant natural-language expressions ("200 increased by 15%", "3/4 of 150", "25% of 480")
+  const pctChange = extractPercentChange(input);
+  if (pctChange) {
+    return solvePercentChange(pctChange);
+  }
+
+  const ofParts = extractOfExpression(input);
+  if (ofParts) {
+    return solveOfExpression(ofParts, input);
+  }
+
+  // 0b. Bare fraction / decimal / percentage -> show all 3 equivalents when simplifying
+  if ((!forcedOp || forcedOp === 'simplify') && /^(\d*\.?\d+\s*\\?%|\d+\.\d+)$/.test(input)) {
+    return solveSingleEquivalent(input);
   }
 
   // 1. Check Matrix Operations
@@ -2153,3 +2171,250 @@ function guessDerivativeRule(expr, v) {
   if (/\)\*\(|[a-z]\*sin|[a-z]\*cos/.test(expr)) return 'Product Rule';
   return 'Power Rule';
 }
+
+/* ==========================================================================
+   Quant Helpers: "3/4 of 150", "25% of 480", "200 increased by 15%", Equivalents
+   ========================================================================== */
+
+function fmtPartLatex(part) {
+  const s = part.trim();
+  if (s.includes('\\')) return s;
+  const pct = s.match(/^([\d.]+)%$/);
+  if (pct) return `${pct[1]}\\%`;
+  const fr = s.match(/^(-?\d+)\s*\/\s*(\d+)$/);
+  if (fr) return `\\frac{${fr[1]}}{${fr[2]}}`;
+  return s;
+}
+
+function solveOfExpression(parts, originalLatex) {
+  const asciiParts = parts.map((p) => latexToAscii(p));
+  const values = asciiParts.map((a) => {
+    const v = Number(math.evaluate(a));
+    if (!Number.isFinite(v)) {
+      throw new Error(`Could not evaluate "${a}" inside the "of" expression.`);
+    }
+    return v;
+  });
+
+  const product = values.reduce((acc, v) => acc * v, 1);
+  const fProd = parseRealFraction(String(product));
+  const exactFrac = fProd && fProd.d > 1 && fProd.d <= 1000 ? fracLatex(fProd.n, fProd.d) : null;
+  const prodText = numFmt(product);
+  const problemLatex = parts.map(fmtPartLatex).join(' \\text{ of } ');
+  const multLatex = parts.map(fmtPartLatex).join(' \\times ');
+
+  const flow = [{ type: 'expr', latex: problemLatex }];
+  const steps = [];
+
+  // Helpful Quant equivalent cards for each fraction / percentage / decimal factor
+  parts.forEach((rawPart, idx) => {
+    if (idx === parts.length - 1) return; // last operand is usually the base number
+    const pClean = rawPart.trim();
+    const val = values[idx];
+    const f = parseRealFraction(asciiParts[idx]);
+    const pctStr = numFmt(val * 100) + '\\%';
+    const frTex = f && f.d <= 1000 ? fracLatex(f.n, f.d) : numFmt(val);
+    const isPct = /%$/.test(pClean) || /\\%$/.test(pClean);
+    const isFrac = pClean.includes('/') || pClean.includes('\\frac');
+
+    if (isPct || isFrac || (val > 0 && val < 1)) {
+      const rule = isPct ? 'Percentage → Fraction' : isFrac ? 'Fraction Hint' : 'Decimal → Fraction';
+      const substeps = [
+        {
+          text: 'Fraction ↔ Decimal ↔ Percentage equivalent',
+          latex: `${frTex} = ${numFmt(val)} = ${pctStr}`,
+        },
+      ];
+      if (isPct && f && f.d <= 1000) {
+        const numPct = pClean.replace(/\\?%$/, '');
+        substeps.push({
+          text: 'Divide by 100 and reduce to lowest terms',
+          latex: `${numPct}\\% = \\frac{${numPct}}{100} = ${frTex}`,
+        });
+      }
+      flow.push({
+        type: 'accordion',
+        headerLatex: `${fmtPartLatex(pClean)} = ${frTex} \\;(${pctStr})`,
+        rule,
+        substeps,
+        defaultOpen: idx === 0,
+      });
+      steps.push({
+        title: rule,
+        rule,
+        latex: `${fmtPartLatex(pClean)} = ${frTex} = ${numFmt(val)} = ${pctStr}`,
+        substeps,
+      });
+    }
+  });
+
+  // Explicit "of means multiply" step
+  flow.push({ type: 'equation', latex: `= ${multLatex}` });
+  steps.push({
+    title: 'Replace "of" with multiplication (×)',
+    rule: 'Of = Multiply',
+    latex: multLatex,
+  });
+
+  // Mental math shortcut when 2 parts and first is a clean fraction a/b
+  if (parts.length === 2) {
+    const f0 = parseRealFraction(asciiParts[0]);
+    const base = values[1];
+    if (f0 && f0.d > 1 && f0.d <= 20 && f0.n >= 1 && f0.n < f0.d) {
+      const unitPart = base / f0.d;
+      const multNum = f0.n * base;
+      flow.push({
+        type: 'accordion',
+        headerLatex: `\\frac{${f0.n} \\times ${numFmt(base)}}{${f0.d}} = \\frac{${numFmt(multNum)}}{${f0.d}} = ${prodText}`,
+        rule: 'Multiply & Divide',
+        substeps: [
+          {
+            text: `Multiply numerator ${f0.n} × ${numFmt(base)}`,
+            latex: `${f0.n} \\times ${numFmt(base)} = ${numFmt(multNum)}`,
+          },
+          {
+            text: `Divide by denominator ${f0.d}`,
+            latex: `${numFmt(multNum)} \\div ${f0.d} = ${prodText}` + (exactFrac ? ` = ${exactFrac}` : ''),
+          },
+          {
+            text: `Mental shortcut: find 1/${f0.d} first, then multiply by ${f0.n}`,
+            latex: `\\frac{1}{${f0.d}} \\text{ of } ${numFmt(base)} = ${numFmt(unitPart)} \\implies ${f0.n} \\times ${numFmt(unitPart)} = ${prodText}`,
+          },
+        ],
+        defaultOpen: true,
+      });
+    }
+  } else {
+    const numericExpr = values.map(numFmt).join(' \\times ');
+    flow.push({ type: 'caption', text: `Multiply the values: ${values.map(numFmt).join(' × ')} = ${prodText}` });
+    flow.push({ type: 'equation', latex: `= ${numericExpr}` });
+  }
+
+  flow.push({ type: 'result', latex: `= ${prodText}` + (exactFrac ? ` \\quad \\left(${exactFrac}\\right)` : '') });
+  steps.push({
+    title: 'Evaluate the product',
+    rule: 'Result',
+    latex: `${multLatex} = ${prodText}` + (exactFrac ? ` = ${exactFrac}` : ''),
+  });
+
+  return {
+    actionLabel: 'calculate',
+    category: 'Quants • Fraction / Percentage of Value',
+    problemLatex,
+    answerLatex: prodText + (exactFrac ? ` \\quad \\left(${exactFrac}\\right)` : ''),
+    approx: exactFrac ? prodText : null,
+    steps,
+    flow,
+    verifyLatex: `${parts.length === 2 ? `\\text{Check: } ${numFmt(values[0])} \\times ${numFmt(values[1])} = ${prodText}` : `\\text{Result: } ${prodText}`} \\;\\checkmark`,
+  };
+}
+
+function solvePercentChange({ base, direction, pct }) {
+  const factor = direction === 'increased' ? 1 + pct / 100 : 1 - pct / 100;
+  const delta = (base * pct) / 100;
+  const finalVal = base * factor;
+  const fPct = parseRealFraction(`${pct}/100`);
+  const fTex = fPct && fPct.d <= 1000 ? fracLatex(fPct.n, fPct.d) : numFmt(pct / 100);
+  const sign = direction === 'increased' ? '+' : '-';
+
+  const flow = [
+    { type: 'expr', latex: `${numFmt(base)} \\text{ ${direction} by } ${numFmt(pct)}\\%` },
+    {
+      type: 'accordion',
+      headerLatex: `${numFmt(pct)}\\% \\text{ of } ${numFmt(base)} = ${numFmt(delta)}`,
+      rule: 'Change Amount',
+      substeps: [
+        {
+          text: 'Convert percentage to fraction & decimal',
+          latex: `${numFmt(pct)}\\% = ${fTex} = ${numFmt(pct / 100)}`,
+        },
+        {
+          text: `Find ${numFmt(pct)}% of ${numFmt(base)}`,
+          latex: `${numFmt(pct / 100)} \\times ${numFmt(base)} = ${numFmt(delta)}`,
+        },
+      ],
+      defaultOpen: true,
+    },
+    {
+      type: 'accordion',
+      headerLatex: `\\text{Multiplier} = ${numFmt(factor)}`,
+      rule: 'Direct Shortcut',
+      substeps: [
+        {
+          text: `Multiply directly by (1 ${sign} ${numFmt(pct / 100)})`,
+          latex: `${numFmt(base)} \\times ${numFmt(factor)} = ${numFmt(finalVal)}`,
+        },
+      ],
+      defaultOpen: false,
+    },
+    { type: 'equation', latex: `= ${numFmt(base)} ${sign} ${numFmt(delta)}` },
+    { type: 'result', latex: `= ${numFmt(finalVal)}` },
+  ];
+
+  return {
+    actionLabel: 'calculate',
+    category: `Quants • Percentage ${direction === 'increased' ? 'Increase' : 'Decrease'}`,
+    problemLatex: `${numFmt(base)} \\text{ ${direction} by } ${numFmt(pct)}\\%`,
+    answerLatex: numFmt(finalVal),
+    steps: [
+      { title: 'Find percentage change amount', rule: 'Change', latex: `${numFmt(pct)}\\% \\text{ of } ${numFmt(base)} = ${numFmt(delta)}` },
+      { title: `${direction === 'increased' ? 'Add to' : 'Subtract from'} original value`, rule: 'Result', latex: `${numFmt(base)} ${sign} ${numFmt(delta)} = ${numFmt(finalVal)}` },
+    ],
+    flow,
+  };
+}
+
+function solveSingleEquivalent(input) {
+  const isPct = /%$/.test(input);
+  const rawNum = Number(input.replace(/\\?%$/, ''));
+  if (!Number.isFinite(rawNum)) return solveArithmetic(input, latexToAscii(input));
+  const dec = isPct ? rawNum / 100 : rawNum;
+  const pct = dec * 100;
+  const f = parseRealFraction(String(dec));
+  const frTex = f && f.d <= 10000 ? fracLatex(f.n, f.d) : numFmt(dec);
+
+  return {
+    actionLabel: 'convert',
+    category: 'Quants • Fraction ↔ Decimal ↔ % Equivalent',
+    problemLatex: isPct ? `${numFmt(rawNum)}\\%` : numFmt(rawNum),
+    answerLatex: `${frTex} \\quad = \\quad ${numFmt(dec)} \\quad = \\quad ${numFmt(pct)}\\%`,
+    steps: [
+      {
+        title: isPct ? 'Convert percentage to decimal (÷ 100)' : 'Convert decimal to percentage (× 100)',
+        rule: 'Conversion',
+        latex: isPct ? `${numFmt(rawNum)}\\% = \\frac{${numFmt(rawNum)}}{100} = ${numFmt(dec)}` : `${numFmt(dec)} \\times 100 = ${numFmt(pct)}\\%`,
+      },
+      {
+        title: 'Write as a simplified fraction',
+        rule: 'Lowest Terms',
+        latex: `${numFmt(dec)} = ${frTex}`,
+      },
+    ],
+    flow: [
+      { type: 'expr', latex: isPct ? `${numFmt(rawNum)}\\%` : numFmt(rawNum) },
+      {
+        type: 'accordion',
+        headerLatex: `\\text{Fraction} = ${frTex}`,
+        rule: 'Exact Fraction',
+        substeps: [
+          {
+            text: isPct ? 'Write over 100 and divide by GCD' : 'Convert decimal to fraction in lowest terms',
+            latex: isPct ? `\\frac{${numFmt(rawNum)}}{100} = ${frTex}` : `${numFmt(dec)} = ${frTex}`,
+          },
+        ],
+        defaultOpen: true,
+      },
+      {
+        type: 'accordion',
+        headerLatex: `\\text{Percentage} = ${numFmt(pct)}\\%`,
+        rule: 'Percentage',
+        substeps: [
+          { text: 'Multiply the decimal form by 100', latex: `${numFmt(dec)} \\times 100 = ${numFmt(pct)}\\%` },
+        ],
+        defaultOpen: true,
+      },
+      { type: 'result', latex: `${frTex} = ${numFmt(dec)} = ${numFmt(pct)}\\%` },
+    ],
+  };
+}
+

@@ -11,12 +11,14 @@ export const TOPICS = [
     description: 'Fractions, roots, exponents, PEMDAS order of operations, GCD & LCM.',
     examples: [
       { label: 'Roots & Powers', latex: '\\sqrt{1764}+13^2-\\sqrt[3]{2197}', op: 'simplify' },
+      { label: 'Fraction of Value', latex: '\\frac{3}{4}\\text{ of }150', op: 'simplify' },
+      { label: 'Percent of Value', latex: '25\\%\\text{ of }480', op: 'simplify' },
+      { label: 'Percent Increase', latex: '200\\text{ increased by }15\\%', op: 'simplify' },
       { label: 'Fractions', latex: '\\frac{1}{2}+\\frac{2}{3}', op: 'simplify' },
       { label: 'Order of Ops', latex: '3+4\\cdot(2^3-5)', op: 'simplify' },
       { label: 'Square Root', latex: '\\sqrt{72}', op: 'simplify' },
       { label: 'Mixed Fraction', latex: '\\frac{5}{6}-\\frac{3}{8}+\\frac{1}{4}', op: 'simplify' },
       { label: 'Cube Root', latex: '\\sqrt[3]{27}+2^4', op: 'simplify' },
-      { label: 'Percentage', latex: '15\\%\\cdot 240', op: 'simplify' },
     ],
   },
   {

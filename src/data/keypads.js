@@ -61,6 +61,7 @@ export const KEYPAD_TABS = [
       { label: '\\pm', insert: '\\pm', title: 'Plus-minus' },
       { label: 'n!', insert: '!', title: 'Factorial' },
       { label: '\\%', insert: '\\%', title: 'Percent' },
+      { label: '\\text{of}', insert: '\\text{ of }', title: 'Of (multiply, e.g. 3/4 of 150)' },
       { label: '[\\square]', insert: '[\\placeholder{}]', title: 'Brackets' },
       { label: '\\{\\square\\}', insert: '\\{\\placeholder{}\\}', title: 'Braces' },
       { label: '\\log_{10}', insert: '\\log_{10}(\\placeholder{})', title: 'Base 10 log' },
