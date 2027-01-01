@@ -1,0 +1,17 @@
+{
+  "name": "StepCalc — Personal Step-by-Step Calculator",
+  "short_name": "StepCalc",
+  "description": "Free personal math calculator with visual templates, worked steps, and private passcode lock.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f6f7fa",
+  "theme_color": "#c81e3a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
