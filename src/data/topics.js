@@ -10,6 +10,7 @@ export const TOPICS = [
     icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><text x="2.5" y="10" font-size="7.5" fill="currentColor" stroke="none" font-family="serif">1</text><line x1="2" y1="12" x2="7.5" y2="12"/><text x="2.5" y="19.5" font-size="7.5" fill="currentColor" stroke="none" font-family="serif">2</text><text x="9.3" y="14.5" font-size="9" fill="currentColor" stroke="none">+</text><text x="16.5" y="10" font-size="7.5" fill="currentColor" stroke="none" font-family="serif">2</text><line x1="16" y1="12" x2="21.5" y2="12"/><text x="16.5" y="19.5" font-size="7.5" fill="currentColor" stroke="none" font-family="serif">3</text></svg>`,
     description: 'Fractions, roots, exponents, PEMDAS order of operations, GCD & LCM.',
     examples: [
+      { label: 'Roots & Powers', latex: '\\sqrt{1764}+13^2-\\sqrt[3]{2197}', op: 'simplify' },
       { label: 'Fractions', latex: '\\frac{1}{2}+\\frac{2}{3}', op: 'simplify' },
       { label: 'Order of Ops', latex: '3+4\\cdot(2^3-5)', op: 'simplify' },
       { label: 'Square Root', latex: '\\sqrt{72}', op: 'simplify' },
@@ -24,6 +25,7 @@ export const TOPICS = [
     icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><text x="4" y="18" font-size="16" font-style="italic" fill="currentColor" stroke="none" font-family="Georgia,serif">x</text><text x="14.5" y="10" font-size="9.5" fill="currentColor" stroke="none" font-family="sans-serif" font-weight="700">2</text></svg>`,
     description: 'Equations, inequalities, factoring, expanding, lines, and polynomials.',
     examples: [
+      { label: 'Roots & Powers', latex: '\\sqrt{1764}+13^2-\\sqrt[3]{2197}', op: 'simplify' },
       { label: 'Quadratic', latex: 'x^2-x-6=0', op: 'solve' },
       { label: 'Inequality', latex: '-x+3>2x+1', op: 'inequality' },
       { label: 'Line', latex: '\\text{line } (1,2),(3,1)', op: 'line' },

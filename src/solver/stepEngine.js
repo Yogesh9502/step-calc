@@ -263,10 +263,284 @@ export function solveProblem(rawLatex, forcedOp = '') {
    Arithmetic & Fraction Step-by-Step
    ========================================================================== */
 
+function primeFactorize(n) {
+  let num = Math.abs(Math.round(n));
+  const map = new Map();
+  let d = 2;
+  while (d * d <= num) {
+    while (num % d === 0) {
+      map.set(d, (map.get(d) || 0) + 1);
+      num /= d;
+    }
+    d = d === 2 ? 3 : d + 2;
+  }
+  if (num > 1) map.set(num, (map.get(num) || 0) + 1);
+  return [...map.entries()]; // [[prime, exp], ...]
+}
+
+function formatPrimeFactorsLatex(factors) {
+  return factors.map(([p, e]) => (e === 1 ? `${p}` : `${p}^{${e}}`)).join(' \\cdot ');
+}
+
+function splitTopLevelLatexTerms(raw) {
+  const s = cleanLatex(raw);
+  const terms = [];
+  let depthBrace = 0;
+  let depthBracket = 0;
+  let depthParen = 0;
+  let start = 0;
+  let currentSign = '+';
+
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '{') depthBrace++;
+    else if (ch === '}') depthBrace = Math.max(0, depthBrace - 1);
+    else if (ch === '[') depthBracket++;
+    else if (ch === ']') depthBracket = Math.max(0, depthBracket - 1);
+    else if (ch === '(') depthParen++;
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1);
+    else if ((ch === '+' || ch === '-') && depthBrace === 0 && depthBracket === 0 && depthParen === 0) {
+      const piece = s.slice(start, i).trim();
+      if (piece) {
+        terms.push({ sign: currentSign, latex: piece });
+      }
+      currentSign = ch;
+      start = i + 1;
+    }
+  }
+  const tail = s.slice(start).trim();
+  if (tail) terms.push({ sign: currentSign, latex: tail });
+  return terms;
+}
+
+function explainNumericTerm(termLatex) {
+  const clean = termLatex.trim();
+
+  // Square root: \sqrt{n}
+  const sqM = clean.match(/^\\sqrt\{(\d+)\}$/);
+  if (sqM) {
+    const n = Number(sqM[1]);
+    if (n >= 0 && n <= 1e9) {
+      const factors = primeFactorize(n);
+      let out = 1;
+      let rem = 1;
+      const outParts = [];
+      const remParts = [];
+      for (const [p, e] of factors) {
+        const pairs = Math.floor(e / 2);
+        const left = e % 2;
+        if (pairs > 0) {
+          out *= Math.pow(p, pairs);
+          outParts.push(pairs === 1 ? `${p}` : `${p}^{${pairs}}`);
+        }
+        if (left > 0) {
+          rem *= p;
+          remParts.push(`${p}`);
+        }
+      }
+      const valLatex = rem === 1 ? `${out}` : out === 1 ? `\\sqrt{${rem}}` : `${out}\\sqrt{${rem}}`;
+      const numVal = Math.sqrt(n);
+      const substeps = [];
+      if (n > 1 && factors.length > 0) {
+        substeps.push({
+          text: `Prime factorize ${n}`,
+          latex: `${n} = ${formatPrimeFactorsLatex(factors)}`,
+        });
+        substeps.push({
+          text: 'Apply the square root rule: pull out each pair of prime factors',
+          latex:
+            rem === 1
+              ? `\\sqrt{${n}} = \\sqrt{${formatPrimeFactorsLatex(factors)}}${outParts.length > 1 ? ` = ${outParts.join(' \\cdot ')}` : ''} = ${out}`
+              : `\\sqrt{${n}} = \\sqrt{${formatPrimeFactorsLatex(factors)}} = ${out}\\sqrt{${rem}}`,
+        });
+      } else {
+        substeps.push({
+          text: 'Direct evaluation',
+          latex: `\\sqrt{${n}} = ${valLatex}`,
+        });
+      }
+      return {
+        headerLatex: `\\sqrt{${n}} = ${valLatex}`,
+        valueLatex: valLatex,
+        numericValue: numVal,
+        isExactInt: rem === 1,
+        rule: 'Square Root',
+        substeps,
+      };
+    }
+  }
+
+  // Nth root: \sqrt[k]{n}
+  const nthM = clean.match(/^\\sqrt\[(\d+)\]\{(\d+)\}$/);
+  if (nthM) {
+    const k = Number(nthM[1]);
+    const n = Number(nthM[2]);
+    if (k >= 2 && n >= 0 && n <= 1e9) {
+      const factors = primeFactorize(n);
+      let out = 1;
+      let rem = 1;
+      const outParts = [];
+      for (const [p, e] of factors) {
+        const groups = Math.floor(e / k);
+        const left = e % k;
+        if (groups > 0) {
+          out *= Math.pow(p, groups);
+          outParts.push(groups === 1 ? `${p}` : `${p}^{${groups}}`);
+        }
+        if (left > 0) {
+          rem *= Math.pow(p, left);
+        }
+      }
+      const valLatex = rem === 1 ? `${out}` : out === 1 ? `\\sqrt[${k}]{${rem}}` : `${out}\\sqrt[${k}]{${rem}}`;
+      const numVal = Math.pow(n, 1 / k);
+      const rootName = k === 3 ? 'Cube Root' : `${k}th Root`;
+      const substeps = [
+        {
+          text: `Prime factorize ${n}`,
+          latex: `${n} = ${formatPrimeFactorsLatex(factors)}`,
+        },
+        {
+          text: `Group prime factors in sets of ${k} and bring them outside the radical`,
+          latex:
+            rem === 1
+              ? `\\sqrt[${k}]{${n}} = \\sqrt[${k}]{${formatPrimeFactorsLatex(factors)}}${outParts.length > 1 ? ` = ${outParts.join(' \\cdot ')}` : ''} = ${out}`
+              : `\\sqrt[${k}]{${n}} = ${out}\\sqrt[${k}]{${rem}}`,
+        },
+      ];
+      return {
+        headerLatex: `\\sqrt[${k}]{${n}} = ${valLatex}`,
+        valueLatex: valLatex,
+        numericValue: numVal,
+        isExactInt: rem === 1,
+        rule: rootName,
+        substeps,
+      };
+    }
+  }
+
+  // Integer power: a^b or a^{b}
+  const powM = clean.match(/^(\d+)\^\{?(\d+)\}?$/);
+  if (powM) {
+    const base = Number(powM[1]);
+    const exp = Number(powM[2]);
+    const val = Math.pow(base, exp);
+    if (Number.isFinite(val) && exp >= 0 && exp <= 12) {
+      const multStr =
+        exp === 0 ? '1' : exp <= 6 ? Array(exp).fill(String(base)).join(' \\times ') : `${base}^{${exp}}`;
+      return {
+        headerLatex: `${base}^{${exp}} = ${numFmt(val)}`,
+        valueLatex: numFmt(val),
+        numericValue: val,
+        isExactInt: Number.isInteger(val),
+        rule: 'Exponent',
+        substeps: [
+          {
+            text: `Multiply ${base} by itself ${exp} ${exp === 1 ? 'time' : 'times'}`,
+            latex: `${base}^{${exp}} = ${multStr} = ${numFmt(val)}`,
+          },
+        ],
+      };
+    }
+  }
+
+  // Logarithm with numeric base: \log_{b}(n)
+  const logM = clean.match(/^\\log_\{?(\d+)\}?\s*\((\d+)\)$/);
+  if (logM) {
+    const b = Number(logM[1]);
+    const x = Number(logM[2]);
+    const val = Math.log(x) / Math.log(b);
+    const cleanVal = Math.abs(val - Math.round(val)) < 1e-9 ? Math.round(val) : Number(val.toFixed(4));
+    return {
+      headerLatex: `\\log_{${b}}(${x}) = ${cleanVal}`,
+      valueLatex: `${cleanVal}`,
+      numericValue: val,
+      isExactInt: Number.isInteger(cleanVal),
+      rule: 'Logarithm',
+      substeps: [
+        {
+          text: `Find the power k such that ${b}^k = ${x}`,
+          latex: `${b}^{${cleanVal}} = ${x} \\implies \\log_{${b}}(${x}) = ${cleanVal}`,
+        },
+      ],
+    };
+  }
+
+  // Simple reducible fraction: \frac{a}{b}
+  const frM = clean.match(/^\\frac\{(\d+)\}\{(\d+)\}$/);
+  if (frM) {
+    const a = Number(frM[1]);
+    const b = Number(frM[2]);
+    const g = gcd(a, b);
+    const valLatex = fracLatex(a, b);
+    if (g > 1) {
+      return {
+        headerLatex: `\\frac{${a}}{${b}} = ${valLatex}`,
+        valueLatex: valLatex,
+        numericValue: a / b,
+        isExactInt: b / g === 1,
+        rule: 'Simplify Fraction',
+        substeps: [
+          {
+            text: `Divide numerator and denominator by GCD(${a}, ${b}) = ${g}`,
+            latex: `\\frac{${a} \\div ${g}}{${b} \\div ${g}} = ${valLatex}`,
+          },
+        ],
+      };
+    }
+    return {
+      headerLatex: `${valLatex}`,
+      valueLatex: valLatex,
+      numericValue: a / b,
+      isExactInt: b === 1,
+      rule: 'Fraction',
+      substeps: null,
+    };
+  }
+
+  // Plain integer/decimal constant
+  const numOnly = Number(clean);
+  if (Number.isFinite(numOnly) && /^\d+(\.\d+)?$/.test(clean)) {
+    return {
+      headerLatex: clean,
+      valueLatex: clean,
+      numericValue: numOnly,
+      isExactInt: Number.isInteger(numOnly),
+      rule: 'Constant',
+      substeps: null,
+    };
+  }
+
+  // Generic numeric sub-expression fallback
+  try {
+    const subAscii = latexToAscii(clean);
+    const sym = nerdamer(subAscii).evaluate();
+    const valTex = sym.toTeX();
+    const valNum = Number(math.evaluate(subAscii));
+    return {
+      headerLatex: `${clean} = ${valTex}`,
+      valueLatex: valTex,
+      numericValue: Number.isFinite(valNum) ? valNum : NaN,
+      isExactInt: Number.isInteger(valNum),
+      rule: 'Evaluate Term',
+      substeps: [
+        {
+          text: 'Evaluate this sub-expression',
+          latex: `${clean} = ${valTex}`,
+        },
+      ],
+    };
+  } catch {
+    return null;
+  }
+}
+
 function solveArithmetic(rawLatex, ascii) {
+  const cleanedRaw = cleanLatex(rawLatex);
   const steps = [];
-  // Detect simple 2-fraction add/sub: \frac{a}{b} \pm \frac{c}{d}
-  const fracMatch = cleanLatex(rawLatex).match(
+  const flow = [];
+
+  // 1. Simple 2-fraction add/sub: \frac{a}{b} \pm \frac{c}{d}
+  const fracMatch = cleanedRaw.match(
     /^(-?)\\frac\{(\d+)\}\{(\d+)\}\s*([+\-])\s*\\frac\{(\d+)\}\{(\d+)\}$/
   );
   if (fracMatch) {
@@ -290,6 +564,7 @@ function solveArithmetic(rawLatex, ascii) {
       rule: 'LCD Rule',
       explanation: `Compute the LCM of denominators ${b} and ${d}.`,
       latex: `\\operatorname{lcm}(${b}, ${d}) = ${L}`,
+      defaultOpen: true,
     });
     steps.push({
       title: 'Convert each fraction to an equivalent fraction',
@@ -310,51 +585,140 @@ function solveArithmetic(rawLatex, ascii) {
       });
     }
     return {
+      actionLabel: 'simplify',
       category: 'Pre Algebra • Fraction Arithmetic',
-      problemLatex: cleanLatex(rawLatex),
+      problemLatex: cleanedRaw,
       answerLatex: finalTex,
       approx: numFmt(num / L),
       steps,
     };
   }
 
-  // Detect square root simplification: \sqrt{n}
-  const sqrtMatch = cleanLatex(rawLatex).match(/^\\sqrt\{(\d+)\}$/);
-  if (sqrtMatch) {
-    const n = Number(sqrtMatch[1]);
-    let outside = 1;
-    let inside = n;
-    for (let k = Math.floor(Math.sqrt(n)); k >= 2; k--) {
-      if (n % (k * k) === 0) {
-        outside = k;
-        inside = n / (k * k);
-        break;
+  // 2. Mixed term-by-term decomposition (e.g. \sqrt{1764} + 13^2 - \sqrt[3]{2197})
+  const terms = splitTopLevelLatexTerms(cleanedRaw);
+  if (terms.length >= 2) {
+    const analyzed = terms.map((t) => ({ ...t, info: explainNumericTerm(t.latex) }));
+    const hasRich = analyzed.some((a) => a.info && a.info.substeps && a.info.substeps.length > 0);
+    if (hasRich && analyzed.every((a) => a.info !== null)) {
+      flow.push({ type: 'expr', latex: cleanedRaw });
+
+      analyzed.forEach((item, idx) => {
+        if (item.info.substeps && item.info.substeps.length > 0) {
+          flow.push({
+            type: 'accordion',
+            headerLatex: item.info.headerLatex,
+            rule: item.info.rule,
+            substeps: item.info.substeps,
+            defaultOpen: idx === 0,
+          });
+          steps.push({
+            title: item.info.rule,
+            rule: item.info.rule,
+            latex: item.info.headerLatex,
+            substeps: item.info.substeps,
+          });
+        }
+      });
+
+      // Assemble running line: = 42 + 169 - 13
+      const combinedTermsLatex = analyzed
+        .map((item, i) => {
+          const val = item.info.valueLatex;
+          if (i === 0) return item.sign === '-' ? `-${val}` : val;
+          return `${item.sign} ${val}`;
+        })
+        .join(' ');
+
+      let finalTex = '';
+      let numericSum = NaN;
+      try {
+        const sym = nerdamer(ascii).evaluate();
+        finalTex = sym.toTeX();
+        numericSum = Number(math.evaluate(ascii));
+      } catch {
+        numericSum = math.evaluate(ascii);
+        finalTex = numFmt(numericSum);
       }
-    }
-    if (outside > 1) {
-      const ansTex = inside === 1 ? `${outside}` : `${outside}\\sqrt{${inside}}`;
+
+      const plainCombine = analyzed
+        .map((item, i) => {
+          const v = Number.isFinite(item.info.numericValue) ? numFmt(item.info.numericValue) : item.info.valueLatex;
+          if (i === 0) return item.sign === '-' ? `-${v}` : v;
+          return `${item.sign} ${v}`;
+        })
+        .join(' ');
+
+      flow.push({ type: 'equation', latex: `= ${combinedTermsLatex}` });
+      flow.push({
+        type: 'caption',
+        text: `Add / combine the numbers: ${plainCombine} = ${numFmt(numericSum)}`,
+      });
+      flow.push({ type: 'result', latex: `= ${finalTex}` });
+
       steps.push({
-        title: 'Factor out the largest perfect square',
-        rule: 'Prime / Square Factoring',
-        explanation: `${n} can be written as ${outside * outside} × ${inside}, where ${outside * outside} = ${outside}².`,
-        latex: `\\sqrt{${n}} = \\sqrt{${outside * outside} \\cdot ${inside}} = \\sqrt{${outside}^2} \\cdot \\sqrt{${inside}}`,
+        title: 'Substitute simplified terms back into the expression',
+        rule: 'Substitution',
+        latex: `= ${combinedTermsLatex}`,
       });
       steps.push({
-        title: 'Simplify the square root',
-        rule: 'Radical Rule',
-        latex: `\\sqrt{${outside}^2} \\cdot \\sqrt{${inside}} = ${ansTex}`,
+        title: 'Combine the numbers',
+        rule: 'Arithmetic',
+        explanation: `${plainCombine} = ${numFmt(numericSum)}`,
+        latex: `= ${finalTex}`,
       });
+
+      const approxVal =
+        Number.isFinite(numericSum) && String(numFmt(numericSum)) !== finalTex.replace(/\\cdot/g, '*')
+          ? numFmt(numericSum)
+          : null;
+
       return {
-        category: 'Pre Algebra • Radical Simplification',
-        problemLatex: cleanLatex(rawLatex),
-        answerLatex: ansTex,
-        approx: numFmt(Math.sqrt(n)),
+        actionLabel: 'simplify',
+        category: 'Pre Algebra • Step-by-Step Simplify',
+        problemLatex: cleanedRaw,
+        answerLatex: finalTex,
+        approx: approxVal && approxVal !== finalTex ? approxVal : null,
         steps,
+        flow,
       };
     }
   }
 
-  // General arithmetic evaluation with exact + decimal
+  // 3. Single root / power / log term (e.g. \sqrt{72} or \sqrt[3]{2197})
+  const singleInfo = explainNumericTerm(cleanedRaw);
+  if (singleInfo && singleInfo.substeps && singleInfo.substeps.length > 0 && terms.length === 1) {
+    flow.push({ type: 'expr', latex: cleanedRaw });
+    flow.push({
+      type: 'accordion',
+      headerLatex: singleInfo.headerLatex,
+      rule: singleInfo.rule,
+      substeps: singleInfo.substeps,
+      defaultOpen: true,
+    });
+    flow.push({ type: 'result', latex: `= ${singleInfo.valueLatex}` });
+
+    return {
+      actionLabel: 'simplify',
+      category: `Pre Algebra • ${singleInfo.rule}`,
+      problemLatex: cleanedRaw,
+      answerLatex: singleInfo.valueLatex,
+      approx:
+        Number.isFinite(singleInfo.numericValue) && numFmt(singleInfo.numericValue) !== singleInfo.valueLatex
+          ? numFmt(singleInfo.numericValue)
+          : null,
+      steps: [
+        {
+          title: singleInfo.rule,
+          rule: singleInfo.rule,
+          latex: singleInfo.headerLatex,
+          substeps: singleInfo.substeps,
+        },
+      ],
+      flow,
+    };
+  }
+
+  // 4. General arithmetic evaluation with exact + decimal
   let exactTex = '';
   let approxVal = null;
   try {
@@ -371,10 +735,9 @@ function solveArithmetic(rawLatex, ascii) {
     title: 'Interpret the expression',
     rule: 'Order of Operations (PEMDAS)',
     explanation: 'Evaluate parentheses, exponents, multiplication/division, and addition/subtraction in order.',
-    latex: cleanLatex(rawLatex),
+    latex: cleanedRaw,
   });
 
-  // Walk simple numeric subexpressions via mathjs AST
   try {
     const node = math.parse(ascii);
     if (node.isOperatorNode && (node.args || []).length === 2) {
@@ -396,20 +759,21 @@ function solveArithmetic(rawLatex, ascii) {
       steps.push({
         title: 'Compute exact value',
         rule: 'Evaluate',
-        latex: `${cleanLatex(rawLatex)} = ${exactTex}`,
+        latex: `${cleanedRaw} = ${exactTex}`,
       });
     }
   } catch {
     steps.push({
       title: 'Compute result',
       rule: 'Evaluate',
-      latex: `${cleanLatex(rawLatex)} = ${exactTex}`,
+      latex: `${cleanedRaw} = ${exactTex}`,
     });
   }
 
   return {
+    actionLabel: 'simplify',
     category: 'Pre Algebra • Evaluate',
-    problemLatex: cleanLatex(rawLatex),
+    problemLatex: cleanedRaw,
     answerLatex: exactTex,
     approx: approxVal && approxVal !== exactTex ? approxVal : null,
     steps,

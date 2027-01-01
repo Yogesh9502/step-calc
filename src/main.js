@@ -18,11 +18,46 @@ import { solveProblem } from './solver/stepEngine.js';
 import { renderCoordinateGraph } from './components/graph.js';
 
 /* ==========================================================================
-   Application State (in-memory session only — nothing saved externally)
+   Theme Configuration (UI preference only — zero calculation data stored)
+   ========================================================================== */
+
+const THEMES = [
+  { id: 'ocean', label: 'Ocean Teal', mode: 'Light', bg: '#f1f5f7', accent: '#0f766e' },
+  { id: 'midnight', label: 'Midnight', mode: 'Dark', bg: '#0c1320', accent: '#14b8c4' },
+  { id: 'forest', label: 'Forest Paper', mode: 'Warm', bg: '#f5f3ec', accent: '#2d6a4f' },
+  { id: 'indigo', label: 'Studio Cobalt', mode: 'Cool', bg: '#f3f5fc', accent: '#2f54eb' },
+];
+
+const THEME_STORAGE_KEY = 'stepcalc_theme_v1';
+
+function loadSavedTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved && THEMES.some((t) => t.id === saved)) return saved;
+  } catch {}
+  return 'ocean';
+}
+
+function applyTheme(themeId) {
+  const valid = THEMES.some((t) => t.id === themeId) ? themeId : 'ocean';
+  document.documentElement.setAttribute('data-theme', valid);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  const themeObj = THEMES.find((t) => t.id === valid);
+  if (metaTheme && themeObj) metaTheme.setAttribute('content', themeObj.accent);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, valid);
+  } catch {}
+  return valid;
+}
+
+/* ==========================================================================
+   Application State (calculations stay in memory only)
    ========================================================================== */
 
 const state = {
   unlocked: false,
+  themeId: applyTheme(loadSavedTheme()),
+  themeMenuOpen: false,
   activeTopicId: 'algebra',
   activeTabId: 'basic',
   fullPad: false,
@@ -37,9 +72,14 @@ const state = {
   sessionHistory: [],
   activePhysicsId: 'kinematics',
   physicsValues: {},
+
+  // New solution display controls
+  stepsVisible: true,
+  oneStepMode: false,
+  visibleStepCount: 1,
+  openAccordions: new Set([0]),
 };
 
-// Initialize default physics values
 for (const pf of PHYSICS_FORMULAS) {
   state.physicsValues[pf.id] = Object.fromEntries(pf.fields.map((f) => [f.key, f.defaultVal]));
 }
@@ -87,10 +127,95 @@ function getActiveTab() {
   return KEYPAD_TABS.find((t) => t.id === state.activeTabId) || KEYPAD_TABS[0];
 }
 
+function getActiveTheme() {
+  return THEMES.find((t) => t.id === state.themeId) || THEMES[0];
+}
+
 function getOpLabel(opId) {
   if (!opId) return '';
   const found = [...QUICK_ACTIONS, ...SEE_ALL_ACTIONS].find((a) => a.id === opId);
   return found ? found.label : opId;
+}
+
+/* Global click-outside & Escape handler (registered once — zero leaks) */
+document.addEventListener('click', (e) => {
+  let dirty = false;
+  if (state.seeAllOpen && !e.target.closest('.dropdown-wrap')) {
+    state.seeAllOpen = false;
+    dirty = true;
+  }
+  if (state.themeMenuOpen && !e.target.closest('.theme-picker')) {
+    state.themeMenuOpen = false;
+    dirty = true;
+  }
+  if (dirty) {
+    state.unlocked ? renderApp() : renderLockScreen();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    let dirty = false;
+    if (state.seeAllOpen) { state.seeAllOpen = false; dirty = true; }
+    if (state.themeMenuOpen) { state.themeMenuOpen = false; dirty = true; }
+    if (state.settingsOpen) { state.settingsOpen = false; dirty = true; }
+    if (state.sidebarOpen) { state.sidebarOpen = false; dirty = true; }
+    if (dirty) {
+      state.unlocked ? renderApp() : renderLockScreen();
+    }
+  }
+});
+
+/* ==========================================================================
+   Shared Theme Picker Component
+   ========================================================================== */
+
+function renderThemePicker() {
+  const active = getActiveTheme();
+  return `
+    <div class="theme-picker">
+      <button type="button" class="theme-btn" id="theme-toggle-btn" aria-expanded="${state.themeMenuOpen}" title="Change color theme">
+        <span class="swatch-dot" style="background:${active.accent};"></span>
+        <span class="hide-xs">${escapeHtml(active.label)}</span>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>
+      </button>
+      ${
+        state.themeMenuOpen
+          ? `<div class="theme-menu" role="menu" aria-label="Select theme">
+              ${THEMES.map(
+                (t) => `
+                <button type="button" class="theme-option ${t.id === state.themeId ? 'is-active' : ''}" data-theme-id="${t.id}" role="menuitem">
+                  <span class="theme-preview-ring">
+                    <i style="background:${t.bg};"></i>
+                    <i style="background:${t.accent};"></i>
+                  </span>
+                  <span style="flex:1;">${escapeHtml(t.label)}</span>
+                  <span style="font-size:11px;color:var(--text-muted);">${escapeHtml(t.mode)}</span>
+                </button>`
+              ).join('')}
+            </div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+function bindThemePicker(onAfterSwitch) {
+  document.getElementById('theme-toggle-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.themeMenuOpen = !state.themeMenuOpen;
+    state.seeAllOpen = false;
+    onAfterSwitch();
+  });
+
+  document.querySelectorAll('[data-theme-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.themeId = applyTheme(btn.dataset.themeId);
+      state.themeMenuOpen = false;
+      onAfterSwitch();
+      showToast(`Theme switched to ${getActiveTheme().label}`);
+    });
+  });
 }
 
 /* ==========================================================================
@@ -101,6 +226,8 @@ function renderLockScreen(errorMsg = '') {
   const configured = isPasscodeConfigured();
   appRoot.innerHTML = `
     <div class="lock-screen">
+      <div class="lock-theme-corner">${renderThemePicker()}</div>
+
       <div class="lock-card">
         <div class="lock-brand">
           <div class="brand-mark">Σ</div>
@@ -175,11 +302,13 @@ function renderLockScreen(errorMsg = '') {
         }
 
         <p class="lock-note">
-          Encrypted locally using PBKDF2-SHA256. No personal data or calculations are uploaded or saved to any external server.
+          Encrypted locally using PBKDF2-SHA256. No personal data or calculations are uploaded or saved to any server.
         </p>
       </div>
     </div>
   `;
+
+  bindThemePicker(() => renderLockScreen(errorMsg));
 
   const bindToggle = (btnId, inputId) => {
     const btn = document.getElementById(btnId);
@@ -194,8 +323,7 @@ function renderLockScreen(errorMsg = '') {
   bindToggle('toggle-pw-1', 'passcode-input');
   bindToggle('toggle-pw-2', 'passcode-confirm');
 
-  const form = document.getElementById('lock-form');
-  form.addEventListener('submit', async (e) => {
+  document.getElementById('lock-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const pw = document.getElementById('passcode-input').value;
     try {
@@ -227,17 +355,14 @@ function renderLockScreen(errorMsg = '') {
     }
   });
 
-  const resetBtn = document.getElementById('forgot-reset-btn');
-  if (resetBtn) {
-    resetBtn.addEventListener('click', () => {
-      if (confirm('Reset your local passcode on this browser? You will create a new passcode next.')) {
-        resetPasscodeLock();
-        state.solution = null;
-        state.sessionHistory = [];
-        renderLockScreen();
-      }
-    });
-  }
+  document.getElementById('forgot-reset-btn')?.addEventListener('click', () => {
+    if (confirm('Reset your local passcode on this browser? You will create a new passcode next.')) {
+      resetPasscodeLock();
+      state.solution = null;
+      state.sessionHistory = [];
+      renderLockScreen();
+    }
+  });
 }
 
 /* ==========================================================================
@@ -274,7 +399,7 @@ function renderApp() {
         </nav>
         <div class="sidebar-footer">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          <span>100% Free • Private Session</span>
+          <span>100% Free • All Steps Unlocked</span>
         </div>
       </aside>
 
@@ -292,19 +417,19 @@ function renderApp() {
             <span class="topic-pill">${escapeHtml(topic.label)}</span>
           </div>
           <div class="topbar-right">
+            ${renderThemePicker()}
             <button type="button" class="btn-ghost" id="settings-btn" title="Passcode & Preferences">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09c-.658.003-1.25.396-1.51 1z"/></svg>
               <span class="hide-xs">Settings</span>
             </button>
             <button type="button" class="btn-secondary" id="lock-btn" title="Lock & clear session">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              <span>Lock</span>
+              <span class="hide-xs">Lock</span>
             </button>
           </div>
         </header>
 
         <main class="workspace">
-          <!-- Keypad Toolbar -->
           <div class="keypad-toolbar">
             <div class="toolbar-status">
               <span class="status-dot"></span>
@@ -332,7 +457,7 @@ function renderApp() {
               ).join('')}
             </div>
 
-            <div class="keypad-grid ${gridClass}" style="--cols:${tab.columns || 11};">
+            <div class="keypad-grid ${gridClass}">
               ${tab.keys
                 .map((k, idx) => {
                   const content = k.text ? escapeHtml(k.text) : renderKatex(k.label);
@@ -425,13 +550,13 @@ function renderApp() {
           </section>
 
           <div class="input-helper">
-            <span>Tip: Click any template above and use <code>Tab</code> to jump between boxes, or press <code>Enter</code> to solve.</span>
-            <span>No data saved online</span>
+            <span>Tip: Click a template and press <code>Tab</code> between boxes, or press <code>Enter</code> to solve.</span>
+            <span>Session-only • Nothing saved online</span>
           </div>
 
           ${state.activeTopicId === 'physics' ? renderPhysicsBuilder() : ''}
 
-          <!-- Error / Solution Output -->
+          <!-- Solution / Error Region -->
           <div id="output-region">
             ${
               state.error
@@ -442,7 +567,7 @@ function renderApp() {
             }
           </div>
 
-          <!-- Examples Card (matches reference screenshot) -->
+          <!-- Examples Card -->
           <section class="examples-card" aria-label="Examples">
             <div class="examples-header">
               <h2 class="examples-title">Examples</h2>
@@ -499,18 +624,234 @@ function renderApp() {
   bindAppEvents();
 }
 
+/* ==========================================================================
+   NEW Solution Card — Reference Layout with Expandable Accordions & One-Step Mode
+   ========================================================================== */
+
+function getActionWord(sol) {
+  if (sol.actionLabel) return sol.actionLabel;
+  const cat = String(sol.category || '').toLowerCase();
+  if (cat.includes('derivative')) return 'derivative';
+  if (cat.includes('integral')) return 'integrate';
+  if (cat.includes('limit')) return 'limit';
+  if (cat.includes('factor')) return 'factor';
+  if (cat.includes('expand')) return 'expand';
+  if (cat.includes('eigenvalue')) return 'eigenvalues';
+  if (cat.includes('eigenvector')) return 'eigenvectors';
+  if (cat.includes('determinant')) return 'det';
+  if (cat.includes('inverse')) return 'inverse';
+  if (cat.includes('inequality')) return 'solve';
+  if (cat.includes('equation')) return 'solve';
+  return 'simplify';
+}
+
+function renderSolutionCard(sol) {
+  const graphHtml = sol.plot ? renderCoordinateGraph(sol.plot) : '';
+  const hasFlow = Array.isArray(sol.flow) && sol.flow.length > 0;
+  const actionWord = getActionWord(sol);
+  const accordionCount = hasFlow
+    ? sol.flow.filter((item) => item.type === 'accordion').length
+    : sol.steps.length;
+
+  // Build step sequence for One-step-at-a-time mode
+  const allItems = hasFlow ? sol.flow : sol.steps;
+  const maxVisible = state.oneStepMode ? Math.min(state.visibleStepCount, allItems.length) : allItems.length;
+
+  let bodyHtml = '';
+
+  if (hasFlow) {
+    let accIdx = 0;
+    const parts = [];
+    for (let i = 0; i < maxVisible; i++) {
+      const item = sol.flow[i];
+      if (item.type === 'expr') {
+        parts.push(`<div class="flow-expr-line">${renderKatex(item.latex)}</div>`);
+      } else if (item.type === 'accordion') {
+        const idx = accIdx++;
+        const isOpen = state.openAccordions.has(idx);
+        parts.push(`
+          <div class="step-accordion ${isOpen ? 'is-open' : ''}">
+            <button type="button" class="step-accordion-trigger" data-acc-idx="${idx}" aria-expanded="${isOpen}">
+              <div class="step-acc-left">
+                <span class="step-acc-math">${renderKatex(item.headerLatex)}</span>
+                ${item.rule ? `<span class="step-acc-badge">${escapeHtml(item.rule)}</span>` : ''}
+              </div>
+              <svg class="step-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            ${
+              isOpen
+                ? `<div class="step-accordion-panel">
+                    ${item.substeps
+                      .map(
+                        (ss) => `
+                      <div class="substep-block">
+                        <div class="substep-caption">${escapeHtml(ss.text)}</div>
+                        <div class="substep-formula">${renderKatex(ss.latex, false)}</div>
+                      </div>`
+                      )
+                      .join('')}
+                  </div>`
+                : ''
+            }
+          </div>
+        `);
+      } else if (item.type === 'equation') {
+        parts.push(`<div class="flow-equation-line">${renderKatex(item.latex)}</div>`);
+      } else if (item.type === 'caption') {
+        parts.push(`<div class="flow-caption-line">${escapeHtml(item.text)}</div>`);
+      } else if (item.type === 'result') {
+        parts.push(`<div class="flow-result-line">${renderKatex(item.latex)}</div>`);
+      }
+    }
+    bodyHtml = `<div class="accordion-stack">${parts.join('')}</div>`;
+  } else {
+    const parts = [];
+    for (let i = 0; i < maxVisible; i++) {
+      const step = sol.steps[i];
+      const isOpen = state.openAccordions.has(i);
+      parts.push(`
+        <div class="step-accordion ${isOpen ? 'is-open' : ''}">
+          <button type="button" class="step-accordion-trigger" data-acc-idx="${i}" aria-expanded="${isOpen}">
+            <div class="step-acc-left">
+              <div class="step-acc-title-wrap">
+                <span class="step-acc-badge">Step ${i + 1}</span>
+                <span class="step-acc-label">${escapeHtml(step.title)}</span>
+              </div>
+            </div>
+            <svg class="step-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          ${
+            isOpen
+              ? `<div class="step-accordion-panel">
+                  ${step.explanation ? `<div class="substep-caption">${escapeHtml(step.explanation)}</div>` : ''}
+                  <div class="substep-formula">${renderKatex(step.latex, true)}</div>
+                  ${
+                    step.substeps && step.substeps.length
+                      ? step.substeps
+                          .map(
+                            (ss) => `
+                          <div class="substep-block">
+                            <div class="substep-caption">${escapeHtml(ss.text)}</div>
+                            <div class="substep-formula">${renderKatex(ss.latex, false)}</div>
+                          </div>`
+                          )
+                          .join('')
+                      : ''
+                  }
+                  ${step.note ? `<div class="step-note">${escapeHtml(step.note)}</div>` : ''}
+                </div>`
+              : ''
+          }
+        </div>
+      `);
+    }
+    bodyHtml = `<div class="accordion-stack">${parts.join('')}</div>`;
+  }
+
+  return `
+    <article class="solution-card" aria-label="Solution">
+      <!-- Top Summary (matches reference layout) -->
+      <div class="sol-summary">
+        <div class="sol-top-row">
+          <div class="sol-problem-line">
+            <span class="sol-action-word">${escapeHtml(actionWord)}</span>
+            <span>${renderKatex(sol.problemLatex, false)}</span>
+          </div>
+          <div class="sol-icon-actions">
+            ${
+              sol.verifyLatex
+                ? `<button type="button" class="icon-action-btn" id="jump-verify-btn" title="Jump to verification">
+                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="M8.5 11.5l1.8 1.8 3.7-3.7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                   </button>`
+                : ''
+            }
+            <button type="button" class="icon-action-btn" id="copy-latex-btn" title="Copy LaTeX answer" aria-label="Copy LaTeX answer">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="sol-label">Solution</div>
+        <div class="sol-answer-value">${renderKatex(sol.answerLatex, false)}</div>
+        ${sol.approx ? `<div class="sol-approx">Decimal: <strong>${escapeHtml(sol.approx)}</strong></div>` : ''}
+      </div>
+
+      <!-- Dashed Divider + Hide Steps / Show Steps Pill -->
+      <div class="steps-divider-row">
+        <button type="button" class="steps-toggle-pill ${state.stepsVisible ? '' : 'is-collapsed'}" id="toggle-steps-btn" aria-expanded="${state.stepsVisible}">
+          <span>${state.stepsVisible ? 'Hide Steps' : 'Show Steps'}</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+        </button>
+      </div>
+
+      <!-- Expanded Solution Steps Body (100% free & unlocked) -->
+      ${
+        state.stepsVisible
+          ? `<div class="sol-steps-body">
+              <div class="sol-steps-header">
+                <h2 class="sol-steps-title">Solution steps</h2>
+                <div class="sol-steps-controls">
+                  <label class="toggle-control" for="one-step-toggle">
+                    <input type="checkbox" id="one-step-toggle" ${state.oneStepMode ? 'checked' : ''} />
+                    <span class="toggle-switch"></span>
+                    <span>One step at a time</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="sol-utility-bar">
+                <button type="button" class="btn-secondary" id="expand-all-btn" style="height:30px;font-size:12px;">
+                  ${state.openAccordions.size >= accordionCount ? 'Collapse All' : 'Expand All'}
+                </button>
+                <button type="button" class="btn-secondary" id="copy-steps-btn" style="height:30px;font-size:12px;">
+                  Copy All Steps
+                </button>
+                <span style="font-size:12px;color:var(--text-muted);margin-left:auto;">${escapeHtml(sol.category || '')}</span>
+              </div>
+
+              ${bodyHtml}
+
+              ${
+                state.oneStepMode
+                  ? `<div class="step-pager">
+                      <span class="step-progress">Showing step ${maxVisible} of ${allItems.length}</span>
+                      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        <button type="button" class="btn-secondary" id="prev-step-btn" ${maxVisible <= 1 ? 'disabled style="opacity:0.45;"' : ''}>← Previous</button>
+                        ${
+                          maxVisible < allItems.length
+                            ? `<button type="button" class="btn-primary" id="next-step-btn" style="width:auto;height:36px;padding:0 16px;font-size:13px;">Next Step →</button>`
+                            : `<button type="button" class="btn-secondary" id="show-all-steps-btn">Show All</button>`
+                        }
+                      </div>
+                    </div>`
+                  : ''
+              }
+            </div>`
+          : ''
+      }
+
+      ${
+        sol.verifyLatex
+          ? `<div class="verify-box" id="verify-box">
+              <strong>✓ Verification</strong>
+              <div>${renderKatex(sol.verifyLatex, false)}</div>
+            </div>`
+          : ''
+      }
+
+      ${graphHtml}
+    </article>
+  `;
+}
+
 function renderPhysicsBuilder() {
   const pf = PHYSICS_FORMULAS.find((f) => f.id === state.activePhysicsId) || PHYSICS_FORMULAS[0];
   const vals = state.physicsValues[pf.id];
 
   return `
     <section class="physics-card" aria-label="Physics formula templates">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-        <div>
-          <h2 style="margin:0;font-size:15px;font-weight:700;">Physics Formula Templates</h2>
-          <p style="margin:2px 0 0;font-size:12.5px;color:var(--text-secondary);">Pick a formula, enter your values, and see every substitution step.</p>
-        </div>
-      </div>
+      <h2 style="margin:0;font-size:15px;font-weight:700;">Physics Formula Templates</h2>
+      <p style="margin:2px 0 0;font-size:12.5px;color:var(--text-secondary);">Pick a formula, enter your values, and see every substitution step.</p>
 
       <div class="physics-grid">
         ${PHYSICS_FORMULAS.map(
@@ -540,90 +881,12 @@ function renderPhysicsBuilder() {
   `;
 }
 
-function renderSolutionCard(sol) {
-  const graphHtml = sol.plot ? renderCoordinateGraph(sol.plot) : '';
-  return `
-    <article class="solution-card" aria-label="Solution">
-      <div class="solution-header">
-        <div class="solution-meta">
-          <span class="solution-tag">${escapeHtml(sol.category || 'Solution')}</span>
-          <div class="solution-problem">${renderKatex(sol.problemLatex, false)}</div>
-        </div>
-        <div class="solution-actions">
-          <button type="button" class="btn-secondary" id="copy-latex-btn" title="Copy LaTeX answer">Copy LaTeX</button>
-          <button type="button" class="btn-secondary" id="copy-steps-btn" title="Copy all steps as text">Copy Steps</button>
-        </div>
-      </div>
-
-      <div class="answer-banner">
-        <span class="answer-label">Final Answer</span>
-        <div class="answer-math">${renderKatex(sol.answerLatex, true)}</div>
-        ${sol.approx ? `<div class="answer-approx">Decimal approximation: <strong>${escapeHtml(sol.approx)}</strong></div>` : ''}
-      </div>
-
-      <div class="steps-section">
-        <h2 class="steps-heading">
-          <span>Step-by-Step Solution</span>
-          <span class="steps-count">${sol.steps.length} ${sol.steps.length === 1 ? 'step' : 'steps'}</span>
-        </h2>
-
-        <div class="steps-list">
-          ${sol.steps
-            .map((step, i) => {
-              const isFinal = i === sol.steps.length - 1;
-              return `
-              <div class="step-row ${isFinal ? 'step-row--final' : ''}">
-                <div class="step-num">${i + 1}</div>
-                <div class="step-body">
-                  <div class="step-top">
-                    <span class="step-title">${escapeHtml(step.title)}</span>
-                    ${step.rule ? `<span class="step-rule">${escapeHtml(step.rule)}</span>` : ''}
-                  </div>
-                  ${step.explanation ? `<p class="step-desc">${escapeHtml(step.explanation)}</p>` : ''}
-                  <div class="step-math">${renderKatex(step.latex, true)}</div>
-                  ${
-                    step.substeps && step.substeps.length
-                      ? `<div class="step-substeps">
-                          ${step.substeps
-                            .map(
-                              (ss) => `
-                            <div class="substep-item">
-                              <div>${escapeHtml(ss.text)}</div>
-                              <div class="substep-math">${renderKatex(ss.latex, false)}</div>
-                            </div>`
-                            )
-                            .join('')}
-                        </div>`
-                      : ''
-                  }
-                  ${step.note ? `<div class="step-note">${escapeHtml(step.note)}</div>` : ''}
-                </div>
-              </div>`;
-            })
-            .join('')}
-        </div>
-      </div>
-
-      ${
-        sol.verifyLatex
-          ? `<div class="verify-box">
-              <strong>✓ Verification</strong>
-              <div>${renderKatex(sol.verifyLatex, false)}</div>
-            </div>`
-          : ''
-      }
-
-      ${graphHtml}
-    </article>
-  `;
-}
-
 function renderSettingsModal() {
   return `
     <div class="modal-backdrop" id="settings-backdrop">
       <div class="modal-card" role="dialog" aria-modal="true" aria-label="Settings">
         <div class="modal-header">
-          <h2 class="modal-title">Access &amp; Security</h2>
+          <h2 class="modal-title">Access &amp; Preferences</h2>
           <button type="button" class="btn-ghost" id="close-settings-btn" aria-label="Close settings">✕</button>
         </div>
 
@@ -643,7 +906,7 @@ function renderSettingsModal() {
         <hr class="modal-divider" />
 
         <div class="modal-note">
-          <strong>Privacy Mode:</strong> Session-only. No calculations, history, or templates are saved to local storage or sent to any server. Closing the tab or clicking <strong>Lock</strong> wipes your session immediately.
+          <strong>Privacy Mode:</strong> Session-only. No calculations or history are saved to local storage or sent to any server (only your selected color theme is remembered on this browser). Clicking <strong>Lock</strong> wipes your session immediately.
         </div>
 
         <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center;">
@@ -660,6 +923,8 @@ function renderSettingsModal() {
    ========================================================================== */
 
 function bindAppEvents() {
+  bindThemePicker(() => renderApp());
+
   const mf = document.getElementById('problem-field');
   if (mf) {
     mf.value = state.currentLatex;
@@ -674,17 +939,14 @@ function bindAppEvents() {
     });
   }
 
-  // Mobile sidebar toggle
-  const menuBtn = document.getElementById('menu-btn');
-  const backdrop = document.getElementById('sidebar-backdrop');
-  const closeSide = document.getElementById('sidebar-close-btn');
+  // Mobile sidebar
   const closeSidebar = () => {
     state.sidebarOpen = false;
     renderApp();
   };
-  if (menuBtn) menuBtn.addEventListener('click', () => { state.sidebarOpen = true; renderApp(); });
-  if (backdrop) backdrop.addEventListener('click', closeSidebar);
-  if (closeSide) closeSide.addEventListener('click', closeSidebar);
+  document.getElementById('menu-btn')?.addEventListener('click', () => { state.sidebarOpen = true; renderApp(); });
+  document.getElementById('sidebar-backdrop')?.addEventListener('click', closeSidebar);
+  document.getElementById('sidebar-close-btn')?.addEventListener('click', closeSidebar);
 
   // Topics
   document.querySelectorAll('[data-topic]').forEach((btn) => {
@@ -701,13 +963,10 @@ function bindAppEvents() {
   });
 
   // Full pad toggle
-  const fullPadToggle = document.getElementById('full-pad-toggle');
-  if (fullPadToggle) {
-    fullPadToggle.addEventListener('change', (e) => {
-      state.fullPad = e.target.checked;
-      renderApp();
-    });
-  }
+  document.getElementById('full-pad-toggle')?.addEventListener('change', (e) => {
+    state.fullPad = e.target.checked;
+    renderApp();
+  });
 
   // Keypad tabs
   document.querySelectorAll('[data-tab]').forEach((btn) => {
@@ -717,22 +976,17 @@ function bindAppEvents() {
     });
   });
 
-  // Template keys insert into MathLive field
+  // Template keys
   const tab = getActiveTab();
   document.querySelectorAll('[data-key-index]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const k = tab.keys[Number(btn.dataset.keyIndex)];
       if (!mf || !k) return;
-      if (k.action === 'backspace') {
-        mf.executeCommand('deleteBackward');
-      } else if (k.action === 'clear') {
-        mf.value = '';
-        state.currentLatex = '';
-      } else if (k.action === 'left') {
-        mf.executeCommand('moveToPreviousChar');
-      } else if (k.action === 'right') {
-        mf.executeCommand('moveToNextChar');
-      } else if (k.insert) {
+      if (k.action === 'backspace') mf.executeCommand('deleteBackward');
+      else if (k.action === 'clear') { mf.value = ''; state.currentLatex = ''; }
+      else if (k.action === 'left') mf.executeCommand('moveToPreviousChar');
+      else if (k.action === 'right') mf.executeCommand('moveToNextChar');
+      else if (k.insert) {
         if (k.op) state.forcedOp = k.op;
         mf.executeCommand(['insert', k.insert, { selectionMode: 'placeholder' }]);
         state.currentLatex = mf.value;
@@ -751,14 +1005,14 @@ function bindAppEvents() {
     });
   });
 
-  // Action pills & See All dropdown
+  // Quick Actions & See All dropdown
   document.querySelectorAll('[data-op]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const op = btn.dataset.op;
       state.forcedOp = state.forcedOp === op ? '' : op;
       state.seeAllOpen = false;
       if (state.currentLatex.trim()) {
-        runSolve();
+        runSolve(state.currentLatex);
       } else {
         renderApp();
         document.getElementById('problem-field')?.focus();
@@ -766,47 +1020,93 @@ function bindAppEvents() {
     });
   });
 
-  const seeAllBtn = document.getElementById('see-all-btn');
-  if (seeAllBtn) {
-    seeAllBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      state.seeAllOpen = !state.seeAllOpen;
-      renderApp();
-    });
-  }
+  document.getElementById('see-all-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.seeAllOpen = !state.seeAllOpen;
+    state.themeMenuOpen = false;
+    renderApp();
+  });
 
-  document.addEventListener(
-    'click',
-    (e) => {
-      if (state.seeAllOpen && !e.target.closest('.dropdown-wrap')) {
-        state.seeAllOpen = false;
-        renderApp();
+  document.getElementById('clear-op-btn')?.addEventListener('click', () => {
+    state.forcedOp = '';
+    renderApp();
+  });
+
+  document.getElementById('clear-input-btn')?.addEventListener('click', () => {
+    state.currentLatex = '';
+    state.error = '';
+    if (mf) mf.value = '';
+    mf?.focus();
+  });
+
+  document.getElementById('go-btn')?.addEventListener('click', () => runSolve());
+
+  // Solution Steps interactive controls
+  document.getElementById('toggle-steps-btn')?.addEventListener('click', () => {
+    state.stepsVisible = !state.stepsVisible;
+    renderApp();
+  });
+
+  document.getElementById('one-step-toggle')?.addEventListener('change', (e) => {
+    state.oneStepMode = e.target.checked;
+    if (state.oneStepMode) state.visibleStepCount = 1;
+    renderApp();
+  });
+
+  document.getElementById('prev-step-btn')?.addEventListener('click', () => {
+    state.visibleStepCount = Math.max(1, state.visibleStepCount - 1);
+    renderApp();
+  });
+
+  document.getElementById('next-step-btn')?.addEventListener('click', () => {
+    const sol = state.solution;
+    const total = sol && sol.flow && sol.flow.length ? sol.flow.length : sol ? sol.steps.length : 1;
+    state.visibleStepCount = Math.min(total, state.visibleStepCount + 1);
+    // Auto-open the newly revealed accordion step
+    if (sol && sol.flow && sol.flow.length) {
+      let accCount = 0;
+      for (let i = 0; i < state.visibleStepCount; i++) {
+        if (sol.flow[i].type === 'accordion') accCount++;
       }
-    },
-    { once: true }
-  );
+      if (accCount > 0) state.openAccordions.add(accCount - 1);
+    } else {
+      state.openAccordions.add(state.visibleStepCount - 1);
+    }
+    renderApp();
+  });
 
-  const clearOpBtn = document.getElementById('clear-op-btn');
-  if (clearOpBtn) {
-    clearOpBtn.addEventListener('click', () => {
-      state.forcedOp = '';
+  document.getElementById('show-all-steps-btn')?.addEventListener('click', () => {
+    state.oneStepMode = false;
+    renderApp();
+  });
+
+  document.querySelectorAll('[data-acc-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.accIdx);
+      if (state.openAccordions.has(idx)) state.openAccordions.delete(idx);
+      else state.openAccordions.add(idx);
       renderApp();
     });
-  }
+  });
 
-  const clearInputBtn = document.getElementById('clear-input-btn');
-  if (clearInputBtn) {
-    clearInputBtn.addEventListener('click', () => {
-      state.currentLatex = '';
-      state.error = '';
-      if (mf) mf.value = '';
-      mf?.focus();
-    });
-  }
+  document.getElementById('expand-all-btn')?.addEventListener('click', () => {
+    const sol = state.solution;
+    if (!sol) return;
+    const count =
+      sol.flow && sol.flow.length
+        ? sol.flow.filter((item) => item.type === 'accordion').length
+        : sol.steps.length;
+    if (state.openAccordions.size >= count) {
+      state.openAccordions.clear();
+    } else {
+      state.openAccordions = new Set(Array.from({ length: count }, (_, i) => i));
+    }
+    renderApp();
+  });
 
-  // Go button
-  const goBtn = document.getElementById('go-btn');
-  if (goBtn) goBtn.addEventListener('click', runSolve);
+  document.getElementById('jump-verify-btn')?.addEventListener('click', () => {
+    document.getElementById('verify-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
 
   // Examples
   const topic = getActiveTopic();
@@ -820,20 +1120,16 @@ function bindAppEvents() {
         solveActivePhysics();
         return;
       }
-      const nextOp = ex.op === 'solve' || ex.op === 'simplify' || ex.op === 'inequality' ? '' : ex.op;
       state.currentLatex = ex.latex;
-      state.forcedOp = nextOp;
+      state.forcedOp = ex.op === 'solve' || ex.op === 'simplify' || ex.op === 'inequality' ? '' : ex.op;
       runSolve(ex.latex);
     });
   });
 
-  const showMoreBtn = document.getElementById('show-more-btn');
-  if (showMoreBtn) {
-    showMoreBtn.addEventListener('click', () => {
-      state.showAllExamples = !state.showAllExamples;
-      renderApp();
-    });
-  }
+  document.getElementById('show-more-btn')?.addEventListener('click', () => {
+    state.showAllExamples = !state.showAllExamples;
+    renderApp();
+  });
 
   // Session history chips
   document.querySelectorAll('[data-history-index]').forEach((btn) => {
@@ -846,46 +1142,39 @@ function bindAppEvents() {
     });
   });
 
-  const clearSessionBtn = document.getElementById('clear-session-btn');
-  if (clearSessionBtn) {
-    clearSessionBtn.addEventListener('click', () => {
-      state.sessionHistory = [];
-      renderApp();
-    });
-  }
+  document.getElementById('clear-session-btn')?.addEventListener('click', () => {
+    state.sessionHistory = [];
+    renderApp();
+  });
 
   // Copy buttons
-  const copyLatexBtn = document.getElementById('copy-latex-btn');
-  if (copyLatexBtn && state.solution) {
-    copyLatexBtn.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(state.solution.answerLatex);
-        showToast('LaTeX answer copied!');
-      } catch {
-        showToast('Copy failed — select manually');
-      }
-    });
-  }
+  document.getElementById('copy-latex-btn')?.addEventListener('click', async () => {
+    if (!state.solution) return;
+    try {
+      await navigator.clipboard.writeText(state.solution.answerLatex);
+      showToast('LaTeX answer copied!');
+    } catch {
+      showToast('Copy failed — select manually');
+    }
+  });
 
-  const copyStepsBtn = document.getElementById('copy-steps-btn');
-  if (copyStepsBtn && state.solution) {
-    copyStepsBtn.addEventListener('click', async () => {
-      const lines = [
-        `Problem: ${state.solution.problemLatex}`,
-        `Answer: ${state.solution.answerLatex}`,
-        '',
-        ...state.solution.steps.map((s, i) => `${i + 1}. ${s.title}\n   ${s.latex}`),
-      ];
-      try {
-        await navigator.clipboard.writeText(lines.join('\n'));
-        showToast('All steps copied!');
-      } catch {
-        showToast('Copy failed — select manually');
-      }
-    });
-  }
+  document.getElementById('copy-steps-btn')?.addEventListener('click', async () => {
+    if (!state.solution) return;
+    const lines = [
+      `Problem: ${state.solution.problemLatex}`,
+      `Solution: ${state.solution.answerLatex}`,
+      '',
+      ...state.solution.steps.map((s, i) => `${i + 1}. ${s.title}\n   ${s.latex}`),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      showToast('All steps copied!');
+    } catch {
+      showToast('Copy failed — select manually');
+    }
+  });
 
-  // Physics builder events
+  // Physics builder
   document.querySelectorAll('[data-physics-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.activePhysicsId = btn.dataset.physicsId;
@@ -897,25 +1186,26 @@ function bindAppEvents() {
       state.physicsValues[state.activePhysicsId][inp.dataset.physKey] = inp.value;
     });
   });
-  const physSolveBtn = document.getElementById('phys-solve-btn');
-  if (physSolveBtn) physSolveBtn.addEventListener('click', solveActivePhysics);
+  document.getElementById('phys-solve-btn')?.addEventListener('click', solveActivePhysics);
 
   // Lock & Settings
-  const lockBtn = document.getElementById('lock-btn');
-  if (lockBtn) {
-    lockBtn.addEventListener('click', () => {
-      state.unlocked = false;
-      state.solution = null;
-      state.error = '';
-      state.currentLatex = '';
-      state.forcedOp = '';
-      state.sessionHistory = [];
-      renderLockScreen();
-    });
-  }
+  document.getElementById('lock-btn')?.addEventListener('click', () => {
+    state.unlocked = false;
+    state.solution = null;
+    state.error = '';
+    state.currentLatex = '';
+    state.forcedOp = '';
+    state.sessionHistory = [];
+    state.themeMenuOpen = false;
+    state.seeAllOpen = false;
+    renderLockScreen();
+  });
 
-  const settingsBtn = document.getElementById('settings-btn');
-  if (settingsBtn) settingsBtn.addEventListener('click', () => { state.settingsOpen = true; renderApp(); });
+  document.getElementById('settings-btn')?.addEventListener('click', () => {
+    state.settingsOpen = true;
+    state.themeMenuOpen = false;
+    renderApp();
+  });
 
   const closeSettings = () => { state.settingsOpen = false; renderApp(); };
   document.getElementById('close-settings-btn')?.addEventListener('click', closeSettings);
@@ -951,6 +1241,13 @@ function bindAppEvents() {
   });
 }
 
+function resetSolutionViewState(result) {
+  state.stepsVisible = true;
+  state.visibleStepCount = result && result.flow ? Math.min(2, result.flow.length) : 1;
+  // Open first accordion by default (matches screenshot cleanly with zero blur/paywall)
+  state.openAccordions = new Set([0]);
+}
+
 function runSolve(explicitLatex = null) {
   const mf = document.getElementById('problem-field');
   const raw = typeof explicitLatex === 'string' ? explicitLatex : mf ? mf.value : state.currentLatex;
@@ -963,7 +1260,7 @@ function runSolve(explicitLatex = null) {
   try {
     const result = solveProblem(raw, state.forcedOp);
     state.solution = result;
-    // Keep up to 8 items in memory only
+    resetSolutionViewState(result);
     const exists = state.sessionHistory.some((h) => h.latex === raw && h.op === state.forcedOp);
     if (!exists && raw.trim()) {
       state.sessionHistory.unshift({ latex: raw, op: state.forcedOp });
@@ -993,12 +1290,15 @@ function solveActivePhysics() {
   }
   const out = pf.compute(nums);
   state.error = '';
-  state.solution = {
+  const sol = {
+    actionLabel: 'solve',
     category: `Physics • ${pf.name}`,
     problemLatex: pf.formulaLatex,
     answerLatex: `${pf.solveLabel} = ${Number.isInteger(out.result) ? out.result : Number(out.result.toFixed(4))}\\text{ ${pf.unit}}`,
     steps: out.steps,
   };
+  state.solution = sol;
+  resetSolutionViewState(sol);
   renderApp();
   document.getElementById('output-region')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }

@@ -4,8 +4,8 @@
   "description": "Free personal math calculator with visual templates, worked steps, and private passcode lock.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f6f7fa",
-  "theme_color": "#c81e3a",
+  "background_color": "#f1f5f7",
+  "theme_color": "#0f766e",
   "icons": [
     {
       "src": "./icon.svg",
