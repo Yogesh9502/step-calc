@@ -55,6 +55,11 @@ function applyTheme(themeId) {
    Application State (calculations stay in memory only)
    ========================================================================== */
 
+const RAIL_STORAGE_KEY = 'stepcalc_rail_v1';
+function loadSavedRail() {
+  try { return localStorage.getItem(RAIL_STORAGE_KEY) === '1'; } catch { return false; }
+}
+
 const state = {
   unlocked: false,
   themeId: applyTheme(loadSavedTheme()),
@@ -68,6 +73,9 @@ const state = {
   seeAllOpen: false,
   showAllExamples: false,
   sidebarOpen: false,
+  sidebarCollapsed: loadSavedRail(),
+  paletteOpen: false,
+  paletteQuery: '',
   settingsOpen: false,
   solution: null,
   error: '',
@@ -162,8 +170,19 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && state.unlocked) {
+    e.preventDefault();
+    state.paletteOpen = !state.paletteOpen;
+    state.paletteQuery = '';
+    state.seeAllOpen = false;
+    state.themeMenuOpen = false;
+    renderApp();
+    document.getElementById('cmd-input')?.focus();
+    return;
+  }
   if (e.key === 'Escape') {
     let dirty = false;
+    if (state.paletteOpen) { state.paletteOpen = false; dirty = true; }
     if (state.seeAllOpen) { state.seeAllOpen = false; dirty = true; }
     if (state.themeMenuOpen) { state.themeMenuOpen = false; dirty = true; }
     if (state.settingsOpen) { state.settingsOpen = false; dirty = true; }
@@ -384,28 +403,28 @@ function renderApp() {
   const gridClass = tab.gridClass || (tab.columns <= 8 ? 'keypad-grid--compact' : '');
 
   appRoot.innerHTML = `
-    <div class="app-shell">
+    <div class="app-shell ${state.sidebarCollapsed ? 'is-rail' : ''}">
       <div class="sidebar-backdrop ${state.sidebarOpen ? 'is-open' : ''}" id="sidebar-backdrop"></div>
 
       <!-- Left Topic Sidebar -->
       <aside class="sidebar ${state.sidebarOpen ? 'is-open' : ''}" id="sidebar">
         <div class="sidebar-header">
-          <div class="topic-heading">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
-            <span>Topic</span>
+          <div class="topic-heading" title="StepCalc Topics">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
+            <span>Topics</span>
           </div>
           <button type="button" class="btn-ghost" id="sidebar-close-btn" style="display:${state.sidebarOpen ? 'inline-flex' : 'none'};" aria-label="Close sidebar">✕</button>
         </div>
         <nav class="topic-list" aria-label="Math Topics">
           ${TOPICS.map(
             (t) => `
-            <button type="button" class="topic-btn ${state.viewMode === 'calc' && t.id === state.activeTopicId ? 'is-active' : ''}" data-topic="${t.id}">
+            <button type="button" class="topic-btn ${state.viewMode === 'calc' && t.id === state.activeTopicId ? 'is-active' : ''}" data-topic="${t.id}" data-tooltip="${escapeHtml(t.label)}">
               <span class="topic-icon">${t.icon}</span>
               <span>${escapeHtml(t.label)}</span>
             </button>`
           ).join('')}
           <hr class="sidebar-divider" />
-          <button type="button" class="topic-btn ${state.viewMode === 'hints' ? 'is-active' : ''}" id="sidebar-hints-btn">
+          <button type="button" class="topic-btn ${state.viewMode === 'hints' ? 'is-active' : ''}" id="sidebar-hints-btn" data-tooltip="Quant Hints">
             <span class="topic-icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="9" y1="8" x2="16" y2="8"/><line x1="9" y1="12" x2="14" y2="12"/></svg>
             </span>
@@ -413,7 +432,7 @@ function renderApp() {
             <span class="sidebar-nav-badge">Study</span>
           </button>
         </nav>
-        <div class="sidebar-footer">
+        <div class="sidebar-footer" title="100% Free • All Steps Unlocked">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <span>100% Free • All Steps Unlocked</span>
         </div>
@@ -423,8 +442,19 @@ function renderApp() {
       <div class="main-area">
         <header class="topbar">
           <div class="topbar-left">
-            <button type="button" class="menu-btn" id="menu-btn" aria-label="Open topics">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            <button
+              type="button"
+              class="hamburger-btn ${state.sidebarOpen ? 'is-open' : ''} ${state.sidebarCollapsed ? 'is-collapsed' : ''}"
+              id="menu-btn"
+              aria-label="${state.sidebarCollapsed ? 'Expand sidebar' : 'Toggle menu'}"
+              aria-expanded="${state.sidebarOpen || !state.sidebarCollapsed}"
+              title="Toggle sidebar"
+            >
+              <span class="hamburger-box" aria-hidden="true">
+                <span class="hamburger-line"></span>
+                <span class="hamburger-line"></span>
+                <span class="hamburger-line"></span>
+              </span>
             </button>
             <div class="brand-inline">
               <div class="brand-mark brand-mark--sm">Σ</div>
@@ -433,6 +463,11 @@ function renderApp() {
             <span class="topic-pill">${state.viewMode === 'hints' ? 'Quant Hints' : escapeHtml(topic.label)}</span>
           </div>
           <div class="topbar-right">
+            <button type="button" class="cmd-trigger" id="cmd-trigger-btn" title="Quick Jump (Ctrl+K)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <span class="cmd-label">Jump…</span>
+              <span class="kbd-chip">⌘K</span>
+            </button>
             <button type="button" class="btn-secondary ${state.viewMode === 'hints' ? 'is-selected' : ''}" id="topbar-hints-btn" title="Quant Hints & Cheat Sheet" style="height:34px;${state.viewMode === 'hints' ? 'background:var(--accent-soft);border-color:var(--accent);color:var(--accent);' : ''}">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.7.5 1 1.2 1 2h6c0-.8.3-1.5 1-2A7 7 0 0 0 12 2z"/></svg>
               <span class="hide-xs">${state.viewMode === 'hints' ? 'Calculator' : 'Hints'}</span>
@@ -668,9 +703,97 @@ function renderApp() {
     </div>
 
     ${state.settingsOpen ? renderSettingsModal() : ''}
+    ${state.paletteOpen ? renderCommandPalette() : ''}
   `;
 
   bindAppEvents();
+}
+
+function getPaletteItems(query) {
+  const q = String(query || '').trim().toLowerCase();
+  const items = [
+    { group: 'Navigate', id: 'nav:hints', label: 'Quant Hints & Cheat Sheet', sub: 'Fractions, %, Formulas', run: () => { state.viewMode = 'hints'; } },
+    ...TOPICS.map((t) => ({
+      group: 'Topics',
+      id: `topic:${t.id}`,
+      label: t.label,
+      sub: 'Topic',
+      run: () => {
+        state.viewMode = 'calc';
+        state.activeTopicId = t.id;
+        state.showAllExamples = false;
+      },
+    })),
+    { group: 'Quick Solve', id: 'solve:of', label: '3/4 of 150', sub: 'Fraction of value', run: () => { state.viewMode = 'calc'; state.inputMode = 'text'; state.forcedOp = ''; runSolve('3/4 of 150'); } },
+    { group: 'Quick Solve', id: 'solve:roots', label: '√1764 + 13² − ∛2197', sub: 'Prime factorization steps', run: () => { state.viewMode = 'calc'; state.inputMode = 'math'; state.forcedOp = ''; runSolve('\\sqrt{1764}+13^2-\\sqrt[3]{2197}'); } },
+    { group: 'Quick Solve', id: 'solve:quad', label: 'x² − x − 6 = 0', sub: 'Quadratic equation', run: () => { state.viewMode = 'calc'; state.inputMode = 'math'; state.forcedOp = ''; runSolve('x^2-x-6=0'); } },
+    { group: 'Quick Solve', id: 'solve:ineq', label: '−x + 3 > 2x + 1', sub: 'Linear inequality', run: () => { state.viewMode = 'calc'; state.inputMode = 'math'; state.forcedOp = ''; runSolve('-x+3>2x+1'); } },
+    ...THEMES.map((th) => ({
+      group: 'Themes',
+      id: `theme:${th.id}`,
+      label: `Switch theme: ${th.label}`,
+      sub: th.mode,
+      run: () => { state.themeId = applyTheme(th.id); showToast(`Theme switched to ${th.label}`); },
+    })),
+  ];
+  if (!q) return items;
+  return items.filter(
+    (it) =>
+      it.label.toLowerCase().includes(q) ||
+      it.sub.toLowerCase().includes(q) ||
+      it.group.toLowerCase().includes(q)
+  );
+}
+
+function renderCommandPalette() {
+  const items = getPaletteItems(state.paletteQuery);
+  const grouped = new Map();
+  for (const it of items) {
+    if (!grouped.has(it.group)) grouped.set(it.group, []);
+    grouped.get(it.group).push(it);
+  }
+  const listHtml =
+    items.length === 0
+      ? `<div style="padding:26px;text-align:center;color:var(--text-muted);font-size:13px;">No matches for "${escapeHtml(state.paletteQuery)}"</div>`
+      : [...grouped.entries()]
+          .map(
+            ([grp, list]) => `
+            <div class="cmd-group-label">${escapeHtml(grp)}</div>
+            ${list
+              .map(
+                (it) => `
+              <button type="button" class="cmd-item" data-cmd-id="${escapeHtml(it.id)}">
+                <span>${escapeHtml(it.label)}</span>
+                <span class="cmd-item-sub">${escapeHtml(it.sub)}</span>
+              </button>`
+              )
+              .join('')}`
+          )
+          .join('');
+
+  return `
+    <div class="cmd-backdrop" id="cmd-backdrop">
+      <div class="cmd-dialog" role="dialog" aria-modal="true" aria-label="Quick Jump Command Palette">
+        <div class="cmd-input-row">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input
+            id="cmd-input"
+            class="cmd-input"
+            type="text"
+            value="${escapeHtml(state.paletteQuery)}"
+            placeholder="Jump to a topic, Quant Hints, example, or theme…"
+            autocomplete="off"
+          />
+          <span class="kbd-chip">Esc</span>
+        </div>
+        <div class="cmd-list" id="cmd-list">${listHtml}</div>
+        <div class="cmd-footer">
+          <span>Navigate quickly without leaving the keyboard</span>
+          <span>Toggle anytime with <span class="kbd-chip">Ctrl+K</span></span>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 /* ==========================================================================
@@ -1009,14 +1132,59 @@ function bindAppEvents() {
     else document.getElementById('problem-field')?.focus();
   });
 
-  // Mobile sidebar
+  // Hamburger toggle: Desktop = collapse/expand icon rail | Mobile = open/close drawer
   const closeSidebar = () => {
     state.sidebarOpen = false;
     renderApp();
   };
-  document.getElementById('menu-btn')?.addEventListener('click', () => { state.sidebarOpen = true; renderApp(); });
+  document.getElementById('menu-btn')?.addEventListener('click', () => {
+    if (window.innerWidth > 820) {
+      state.sidebarCollapsed = !state.sidebarCollapsed;
+      try { localStorage.setItem(RAIL_STORAGE_KEY, state.sidebarCollapsed ? '1' : '0'); } catch {}
+    } else {
+      state.sidebarOpen = !state.sidebarOpen;
+    }
+    renderApp();
+  });
   document.getElementById('sidebar-backdrop')?.addEventListener('click', closeSidebar);
   document.getElementById('sidebar-close-btn')?.addEventListener('click', closeSidebar);
+
+  // Command Palette (Ctrl+K / ⌘K)
+  document.getElementById('cmd-trigger-btn')?.addEventListener('click', () => {
+    state.paletteOpen = true;
+    state.paletteQuery = '';
+    state.seeAllOpen = false;
+    state.themeMenuOpen = false;
+    renderApp();
+    document.getElementById('cmd-input')?.focus();
+  });
+  document.getElementById('cmd-backdrop')?.addEventListener('click', (e) => {
+    if (e.target.id === 'cmd-backdrop') {
+      state.paletteOpen = false;
+      renderApp();
+    }
+  });
+  document.getElementById('cmd-input')?.addEventListener('input', (e) => {
+    const pos = e.target.selectionStart;
+    state.paletteQuery = e.target.value;
+    renderApp();
+    const inp = document.getElementById('cmd-input');
+    if (inp) {
+      inp.focus();
+      try { inp.setSelectionRange(pos, pos); } catch {}
+    }
+  });
+  document.querySelectorAll('[data-cmd-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = getPaletteItems(state.paletteQuery).find((it) => it.id === btn.dataset.cmdId);
+      state.paletteOpen = false;
+      state.paletteQuery = '';
+      if (target) {
+        target.run();
+      }
+      renderApp();
+    });
+  });
 
   // Topics -> always switch back to Calculator view
   document.querySelectorAll('[data-topic]').forEach((btn) => {
